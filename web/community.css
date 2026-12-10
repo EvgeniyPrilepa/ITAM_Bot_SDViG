@@ -1,0 +1,233 @@
+.news-feed {
+  margin: 26px 0 12px;
+  min-width: 0;
+  color: #f5f4f7;
+}
+.news-feed__header, .news-feed__actions, .news-feed__reactions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.news-feed__header { justify-content: space-between; margin-bottom: 12px; }
+.news-feed h2, .news-feed__dialog h2 {
+  margin: 0;
+  font-size: clamp(24px, 5vw, 32px);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.news-feed__list, .news-feed__gallery, .news-feed__form, .news-feed__comments {
+  display: grid;
+  gap: 12px;
+}
+.news-feed__list { grid-template-columns: minmax(0, 1fr); }
+.news-feed__card {
+  background: #19191b;
+  border: 1px solid #303034;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.news-feed [data-theme="itam"] {
+  --news-author-gradient: linear-gradient(140deg, #9498d4, #d5a5bb 28%, #decc91 49%, #8fc9b1 74%, #91b6d9);
+}
+.news-feed [data-theme="hack-club"] {
+  --news-author-gradient: linear-gradient(135deg, #6230ad, #a039e7 56%, #6321aa);
+}
+.news-feed__card[data-theme="itam"], .news-feed__card[data-theme="hack-club"] {
+  border-color: transparent;
+  background: linear-gradient(#19191b, #19191b) padding-box, var(--news-author-gradient) border-box;
+}
+.news-feed__byline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.news-feed__avatar {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--news-author-gradient, #45424f);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 750;
+}
+.news-feed__avatar > * {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #19191b;
+}
+.news-feed__avatar span { background: #373143; }
+.news-feed__avatar img { position: relative; object-fit: cover; }
+.news-feed__author-name {
+  font-size: 14px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+.news-feed__verified {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-inline-start: 5px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #fff;
+  color: #19191b;
+  font-size: 10px;
+  line-height: 1;
+}
+.news-feed__published {
+  color: #b2afb9;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.news-feed__sorting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.news-feed__sorting button[aria-pressed="true"] {
+  color: #fff;
+  background: #373143;
+  border-color: #9684b8;
+}
+.news-feed__detail-header { flex-wrap: nowrap; align-items: start; }
+.news-feed__detail-header .news-feed__byline { flex: 1; margin: 0; }
+.news-feed__detail-header button { align-self: center; }
+.news-feed__preview {
+  display: block;
+  width: 100%;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  padding: 14px 14px 0;
+}
+.news-feed__preview:focus-visible { outline-offset: -3px; }
+.news-feed__preview:hover .news-feed__title { text-decoration: underline; }
+.news-feed__photo {
+  display: block;
+  background: #101012;
+  border: 1px solid #343438;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.news-feed__photo img { display: block; width: 100%; }
+.news-feed__photo img[hidden] { display: none; }
+.news-feed__preview .news-feed__photo { margin-top: 10px; }
+.news-feed__preview .news-feed__photo img {
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.news-feed__photo-error { display: block; padding: 14px; color: #b2afb9; font-size: 13px; }
+.news-feed__title {
+  display: block;
+  margin-top: 4px;
+  font-weight: 750;
+  font-size: clamp(18px, 4vw, 23px);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.news-feed__meta, .news-feed__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  font-size: 13px;
+  color: #b9b7bf;
+}
+.news-feed__meta:empty, .news-feed__links:empty { display: none; }
+.news-feed__result {
+  background: #332b43;
+  color: #e7daff;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+.news-feed__excerpt, .news-feed__body, .news-feed__comment p {
+  color: #dedce3;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.news-feed__excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  max-height: 4.5em;
+  overflow: hidden;
+  margin-top: 6px;
+  mask-image: linear-gradient(#000 3.2em, transparent 4.5em);
+}
+.news-feed__card .news-feed__reactions { padding: 10px 14px; }
+.news-feed__reactions .news-feed__button[aria-pressed="true"] {
+  color: #ffc0d3;
+  background: #39232c;
+  border-color: #664254;
+}
+.news-feed__status { color: #b2afb9; font-size: 13px; margin: 5px 0; }
+.news-feed__status:empty { display: none; }
+.news-feed__button {
+  background: #161618;
+  color: #f5f4f7;
+  border: 1px solid #3a383f;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.news-feed__button:hover { border-color: #a9a0bb; }
+.news-feed__button:disabled { opacity: .6; cursor: default; }
+.news-feed__primary { background: #332b43; border-color: #635477; justify-self: start; }
+.news-feed__dialog {
+  background: #1d1d21;
+  color: #f6f5f8;
+  border: 1px solid #46434b;
+  border-radius: 16px;
+  padding: 16px;
+  width: min(660px, calc(100% - 24px));
+  max-height: 86dvh;
+  overflow: auto;
+  margin: auto;
+}
+.news-feed__dialog::backdrop { background: #000b; }
+.news-feed__links { margin-bottom: 12px; }
+.news-feed__links a { color: #c8b7ff; text-decoration: underline; }
+.news-feed__discussion { margin-top: 16px; }
+.news-feed__discussion h3 { margin: 0 0 9px; font-size: 18px; }
+.news-feed__comment { border-bottom: 1px solid #38363d; padding-bottom: 8px; }
+.news-feed__comment p { margin: 4px 0 0; }
+.news-feed__discussion form { margin-top: 12px; }
+.news-feed__field { display: grid; gap: 4px; font-size: 14px; }
+.news-feed__field input, .news-feed__field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  background: #111113;
+  border: 1px solid #4a4650;
+  border-radius: 7px;
+  padding: 8px;
+}
+.news-feed__actions { justify-content: flex-end; }
