@@ -1,18 +1,16 @@
 """End-to-end tests, using an ephemeral loopback port and isolated SQLite database."""
 from functools import partial
 import base64
-import hashlib
-import hmac
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.error import HTTPError
-from urllib.parse import urlencode, quote
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from app import API, App, Handler, auth_telegram, Error
+from app import API, App, Handler
 
 
 def checks(base):
@@ -150,25 +148,7 @@ def checks(base):
     return student
 
 
-def signed_login():
-    token = "test-dummy-token"
-    clock = 1760000000
-    fields = {"auth_date": str(clock - 1), "query_id": "test", "user": '{"id":1942,"first_name":"Demo"}'}
-    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
-    signature = hmac.new(secret, "\n".join(f"{k}={v}" for k,v in sorted(fields.items())).encode(), hashlib.sha256).hexdigest()
-    raw = urlencode({**fields,"hash":signature})
-    assert auth_telegram(raw, token, clock)[0]["id"] == 1942
-    for bad in (raw.replace("Demo","Other"), raw+"&query_id=duplicate"):
-        try:
-            auth_telegram(bad, token, clock)
-        except Error as exc:
-            assert exc.status == 401
-        else:
-            raise AssertionError("Invalid signing input was accepted")
-
-
 def main():
-    signed_login()
     with TemporaryDirectory() as temp:
         path = Path(temp) / "smoke.sqlite"
         app = App(path, True)
@@ -182,7 +162,7 @@ def main():
             finally:
                 server.shutdown()
                 stream.join()
-    print("PASS: Telegram signature and HTTP scenarios including permissions, persistence and core workflows")
+    print("PASS: HTTP scenarios including permissions, persistence and core workflows")
 
 
 if __name__ == "__main__":

@@ -114,7 +114,13 @@ function eventCard(e) {
   return `<article class="card event-card"><div class="event-cover"><small>${esc([e.category,date(e.date)].filter(Boolean).join(" · "))}</small><strong>${esc(e.title)}</strong></div><h3>${esc(e.title)}</h3><div class="muted">${esc([date(e.date),e.venue].filter(Boolean).join(" · "))}</div><p>${esc(e.description)}</p><div class="row">${btn("Открыть","event",e.id,"small")}${btn(e.planned?"В планах ✓":"В планы","plan",e.id,"small",`data-active="${!!e.planned}"`)}</div></article>`;
 }
 function genericCard(item,action,label="Открыть") {
-  return `<article class="card">${tag(item.category)}<h3>${esc(item.title)}</h3><div class="muted">${esc([date(item.date),item.venue].filter(Boolean).join(" · "))}</div><p>${esc(item.description)}</p>${action?`<div class="row">${btn(label,action,item.id,"small")}</div>`:""}</article>`;
+  const actionControl=action==="subscription:series" && item.source_url ? sourceLink(item,"Открыть курс") :
+    action ? btn(label,action,item.id,"small") : "";
+  return `<article class="card">${tag(item.category)}<h3>${esc(item.title)}</h3><div class="muted">${esc([date(item.date),item.venue].filter(Boolean).join(" · "))}</div><p>${esc(item.description)}</p>${actionControl?`<div class="row">${actionControl}</div>`:""}</article>`;
+}
+function sourceLink(item,label="Открыть источник") {
+  return /^https:\/\//.test(item?.source_url||"") ?
+    `<a class="btn small" href="${esc(item.source_url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : "";
 }
 function showModal(title,content) {
   dialog.innerHTML=`<div class="section-title"><h2 id="modal-title">${esc(title)}</h2>${btn("Закрыть","close","", "small")}</div><div class="dialog-body">${content}</div><div id="modal-error" role="alert"></div>`;
@@ -158,7 +164,7 @@ async function directory() {
 }
 async function opportunities() {
   let html="";
-  const navigation=`<div class="segment" aria-label="Раздел возможностей">${[["витрина","Витрина","opportunities"],["менторы","Менторы","mentors"],["люди","Люди","search"]].map(([key,title,glyph])=>`<button class="btn" type="button" data-action="op" data-id="${key}" aria-pressed="${state.op===key}">${icon(glyph)}${title}</button>`).join("")}</div>`;
+  const navigation=`<div class="segment" aria-label="Раздел возможностей">${[["витрина","Витрина","opportunities"],["менторы","Менторы","mentors"]].map(([key,title,glyph])=>`<button class="btn" type="button" data-action="op" data-id="${key}" aria-pressed="${state.op===key}">${icon(glyph)}${title}</button>`).join("")}</div>`;
   if (state.op==="люди") html=await directory();
   else if(state.op==="менторы"){
     const mentors=await api("/mentors");
@@ -180,7 +186,8 @@ async function opportunities() {
     html=pageIntro("Возможности ITAM","Найдите своё в IT","Клубы, курсы, проекты и люди, с которых можно начать")+
       searchBox("catalog-search","Клуб, курс или справка",state.catalogQuery)+
       `<div class="row filter-bar tabs">${["Все","Клубы","Курсы","Возможности"].map(x=>btn(x,"catalog-category",x,"small",`aria-pressed="${x===category}"`)).join("")}</div>`+
-      (show("Курсы")?sect("Регулярные курсы",courseMatches.length?`<div class="course-strip">${courseMatches.map(e=>genericCard(e,"subscription:series","Записаться на курс")).join("")}</div>`:blank("Курсы по запросу не найдены")):"")+
+      (show("Курсы")?sect("Регулярные курсы",courseMatches.length?`<div class="course-strip">${courseMatches.map(e=>genericCard(e,"subscription:series","Записаться на курс")).join("")}</div>`:blank("Регулярные курсы по запросу не найдены")):"")+
+      (show("Курсы")?`<div data-archive-query="${esc(state.catalogQuery || "")}"></div>`:"")+
       (category==="Курсы"?"":sect("Все возможности",grid([...(show("Клубы")?clubCards:[]),...(show("Возможности")?articleCards:[])],"Материалы по запросу не найдены")));
   }
   return navigation+html;
@@ -195,7 +202,7 @@ async function profile() {
   state.profileActivity=activity;
   state.profileCredit=credit;
   const name=p.public_name||"Участник ITAM";
-  return `<div class="profile-heading"><span class="pill avatar-1">${esc(name.slice(0,1))}</span><div><div class="kicker">Профиль участника</div><h1>${esc(name)}</h1></div></div>
+  return `<div class="profile-heading"><span class="pill avatar-1 profile-avatar">${esc(name.slice(0,1))}${p.telegram_photo?`<img src="${esc(p.telegram_photo)}" alt="" referrerpolicy="no-referrer">`:""}</span><div><div class="kicker">Профиль участника</div><h1>${esc(name)}</h1>${p.username?`<small>@${esc(p.username)}</small>`:""}</div></div>
     <div class="card profile-accent"><h3>${icon("trophy")} Перезачёт предметов</h3><p>Загрузите результат соревнования и подтверждающие материалы.</p><div class="row">${btn("＋ Подать достижение","credit-new","","primary")}${btn("Мои заявки","credit-list")}</div></div>
     <div class="grid cols2 profile-links">${compactButton("events","Посещения мероприятий","Мероприятия, на которых вы отметились","attendance-list","events")}${compactButton("book","Посещения курсов","Курсы и даты посещений","attendance-list","courses")}</div>
     <div class="profile-links"><button class="card compact-card" type="button" data-action="visibility" data-active="${p.public_profile}" role="switch" aria-checked="${p.public_profile}">${icon("profile")}<span><strong>Публичный профиль</strong><small>Показывать профиль в поиске участников и на страницах клубов.</small></span><i class="switch-track ${p.public_profile?"is-on":""}"></i></button></div>
@@ -255,7 +262,7 @@ async function render() {
   const v=++state.version;
   chrome();
   if (!state.user) {
-    view.innerHTML=`<section class="hero"><div><div class="kicker">ITAM</div><h1>Твой кампус.</h1><p>${state.config?.demo?"Выбери тестовую роль, чтобы открыть приложение.":"Открой Mini App кнопкой внутри Telegram."}</p><div class="row">${state.config?.demo?btn("Войти как студент","login","student","light")+btn("Войти как организатор","login","admin"):""}</div></div></section>`;
+    view.innerHTML=`<section class="hero"><div><div class="kicker">ITAM</div><h1>Твой кампус.</h1><p>${state.config?.demo?"Выбери тестовую роль, чтобы открыть приложение.":"Открой миниапку через меню бота в Telegram."}</p><div class="row">${state.config?.demo?btn("Войти как студент","login","student","light")+btn("Войти как организатор","login","admin"):""}</div></div></section>`;
     return;
   }
   if (!state.user.consent) {
@@ -272,6 +279,7 @@ async function render() {
     const html=await screens[page]();
     if(v===state.version){
       view.innerHTML=html;
+      window.ITAMCourseArchive.mount(view.querySelector("[data-archive-query]"));
       if(page==="today")window.ITAMCommunity.mount(view.querySelector("#community-anchor"),
         (route,method,body)=>api("/"+route,method,body,body instanceof FormData));
       if(page==="opportunities"&&state.op==="люди"){
@@ -425,12 +433,12 @@ async function click(el) {
     case "article":{
       const a=await api("/knowledge/articles/"+id);
       await api("/me/onboarding/article-views/"+id,"POST",{});
-      return showModal(a.title,`<p>${esc(a.description)}</p>`);
+      return showModal(a.title,`<p>${esc(a.description)}</p>${sourceLink(a)}`);
     }
     case "club":{
       const [clubs,people]=await Promise.all([api("/clubs"),api(`/clubs/${id}/members`)]);
       const club=clubs.find(c=>c.id===Number(id));
-      return showModal(club?.title||"Клуб",`<p>${esc(club?.description)}</p>${list(people.map(p=>[p.display_name,p.educational_group,btn("Профиль","member",p.id,"small")]))}<div class="row">${btn("Подписка","subscription:club",id)}</div>`);
+      return showModal(club?.title||"Клуб",`<p>${esc(club?.description)}</p>${list(people.map(p=>[p.display_name,p.educational_group,btn("Профиль","member",p.id,"small")]))}<div class="row">${sourceLink(club)}${btn("Подписка","subscription:club",id)}</div>`);
     }
     case "subscription:club":
     case "subscription:series":{
@@ -444,6 +452,7 @@ async function click(el) {
     }
     case "mentor":{
       const p=id?await api("/mentors/"+id):null;
+      if(p?.availability_status==="unverified")return showModal(p.title,`<p>${esc(p.description)}</p><p class="muted">Приём заявок уточняется.</p>${sourceLink(p)}`);
       return showModal(p?.title || "Помочь выбрать ментора",`<p>${esc(p?.description)}</p><form data-form="mentor" data-id="${esc(id)}">${textField("Цель","goal","","textarea")}${textField("Контекст","context","","textarea")}${textField("Предпочтительный формат","preferred_format")}${formButton("Отправить заявку")}</form>`);
     }
     case "visibility":{
@@ -451,17 +460,7 @@ async function click(el) {
       state.user.profile=p;return render();
     }
     case "checkin":
-      return showModal("Отметить посещение",`<form data-form="checkin">${textField("Код организатора","token")}${formButton("Отметиться")}${window.Telegram?.WebApp?.showScanQrPopup?btn("Сканировать QR","scan-checkin"):""}</form>`);
-    case "scan-checkin":{
-      const mini=window.Telegram?.WebApp;
-      if(!mini?.showScanQrPopup)throw new Error("Сканер доступен внутри Telegram");
-      mini.showScanQrPopup({text:"Наведите камеру на QR организатора"},value=>{
-        const field=dialog.querySelector("[name=token]");
-        if(field)field.value=value;
-        return true;
-      });
-      return;
-    }
+      return showModal("Отметить посещение",`<form data-form="checkin">${textField("Код организатора","token")}${formButton("Отметиться")}</form>`);
     case "feedback":
       return showModal(id==="privacy"?"Оспорить посещение или баллы":id==="bug"?"Сообщить об ошибке":"Обратная связь",`<form data-form="feedback" data-id="${esc(id)}">${textField("Тема","topic")}${textField("Сообщение","message","","textarea")}${formButton("Отправить")}</form>`);
     case "withdraw-app":await api("/applications/"+id,"DELETE");notify("Заявка отозвана");return render();
@@ -546,15 +545,21 @@ document.addEventListener("submit",async ev=>{
 });
 window.addEventListener("hashchange",()=>{notify();render();});
 imageBrand();
-function loadTelegram(){
-  if(window.Telegram?.WebApp)return Promise.resolve();
-  return new Promise((resolve,reject)=>{
-    const script=document.createElement("script");
-    script.src="https://telegram.org/js/telegram-web-app.js";
-    script.onload=resolve;
-    script.onerror=()=>reject(new Error("Не удалось загрузить Telegram WebApp"));
-    document.head.append(script);
-  });
+async function openTelegramSession(){
+  if(!window.Telegram?.WebApp){
+    await new Promise((resolve,reject)=>{
+      const script=document.createElement("script");
+      script.src="https://telegram.org/js/telegram-web-app.js";
+      script.onload=resolve;
+      script.onerror=()=>reject(new Error("Не удалось загрузить Telegram WebApp"));
+      document.head.append(script);
+    });
+  }
+  const webApp=window.Telegram?.WebApp;
+  if(!state.user && webApp?.initData){
+    setSession(await api("/auth/telegram","POST",{init_data:webApp.initData}));
+  }
+  webApp?.ready();
 }
 (async()=>{
   try{
@@ -563,13 +568,8 @@ function loadTelegram(){
       try{state.user=await api("/auth/me");}
       catch{state.token="";sessionStorage.removeItem("itam.session");}
     }
-    if(state.config.telegram)await loadTelegram();
-    const webApp=window.Telegram?.WebApp;
-    if(!state.user && state.config.telegram && webApp?.initData)setSession(await api("/auth/telegram","POST",{init_data:webApp.initData}));
-    webApp?.ready();
+    if(state.config.telegram)await openTelegramSession();
     await render();
-    const start=webApp?.initDataUnsafe?.start_param;
-    if(state.user?.consent && /^event_\d+$/.test(start||""))await eventDetail(start.slice(6));
   }catch(e){view.innerHTML=blank(e.message);}
 })();
 })();

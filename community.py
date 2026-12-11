@@ -4,7 +4,7 @@ from email.parser import BytesParser
 import secrets
 
 PHOTO_LIMIT = 6 * 1024 * 1024
-MAX_PHOTOS = 4
+MAX_PHOTOS = 9
 
 
 def demo_photo(filename, alt):
@@ -97,11 +97,9 @@ def public_post(db, post, user_id, detail=False):
     if photos is None:
         photos = [{"url": post["photo_url"], "alt": post.get("photo_alt", "")}] if post.get("photo_url") else []
     public.update(post_summary(db, post, user_id))
-    if detail:
-        public["photos"] = photos
-    elif photos:
+    public["photos"] = photos
+    if not detail and photos:
         public.update({"photo_url": photos[0]["url"], "photo_alt": photos[0]["alt"]})
-        public.pop("photos", None)
     return public
 
 
@@ -126,7 +124,7 @@ def post_detail(db, post, user_id, row_user):
 
 def parse_submission(content_type, raw, error):
     if not raw:
-        raise error(400, "Добавьте описание и фотографии")
+        raise error(400, "Напишите пост или прикрепите фото")
     try:
         if "\r" in content_type or "\n" in content_type or not content_type.lower().startswith("multipart/form-data;"):
             raise ValueError()
@@ -140,21 +138,21 @@ def parse_submission(content_type, raw, error):
         for part in message.iter_parts():
             name = part.get_param("name", header="content-disposition")
             value = part.get_payload(decode=True) or b""
-            if name == "photo":
+            if name == "photo" and (value or part.get_filename()):
                 photos.append(value)
             elif name in {"competition", "team", "result", "description"}:
                 if name in fields or len(value) > 16000:
                     raise ValueError()
-                fields[name] = value.decode("utf-8").strip()
+                fields[name] = value.decode("utf-8").replace("\r\n", "\n").strip()
     except (ValueError, UnicodeError, TypeError):
         raise error(400, "Не удалось прочитать публикацию")
     limits = {"competition": 160, "team": 160, "result": 160, "description": 1600}
-    if not fields.get("team") or not fields.get("description"):
-        raise error(400, "Заполните заголовок и текст новости")
+    if not any(fields.get(key) for key in ("team", "description")) and not photos:
+        raise error(400, "Напишите пост или прикрепите фото")
     if any(len(fields.get(key, "")) > limit for key, limit in limits.items()):
         raise error(400, "Сократите текст публикации")
-    if not 1 <= len(photos) <= MAX_PHOTOS:
-        raise error(400, "Добавьте от одной до четырёх фотографий")
+    if len(photos) > MAX_PHOTOS:
+        raise error(400, "Можно прикрепить до девяти фотографий")
     if any(len(image) > PHOTO_LIMIT for image in photos):
         raise error(413, "Каждое фото должно быть до 6 МиБ")
     images = [(image, image_type(image)) for image in photos]

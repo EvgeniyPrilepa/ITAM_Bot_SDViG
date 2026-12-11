@@ -1,4 +1,4 @@
-/* Compatibility adapter for the captured, unmodified ITAM frontend. Mounted only in local demo mode. */
+/* Compatibility adapter for the captured ITAM frontend. Mounted only in local demo mode. */
 (function () {
   'use strict';
   const base = '/community/api/v1/';
@@ -67,7 +67,8 @@
     return { ...a, id: club ? a.id + 1000000 : a.id, slug: slug(a), description: a.description || '',
       body: a.description || '', summary: a.description || '', excerpt: a.description || '',
       article_type: club ? 'club' : 'opportunity', section_slug: club ? 'clubs' : 'opportunities',
-      entity_type: club ? 'club' : 'article', entity_id: a.id, links: [], sections: [], tags: [],
+      entity_type: club ? 'club' : 'article', entity_id: a.id,
+      links: a.source_url ? [{label: 'Открыть источник', url: a.source_url}] : [], sections: [], tags: [],
       cover_image_url: null, attribution };
   }
   function member(p) {
@@ -76,8 +77,9 @@
   }
   function mentor(m) {
     return { ...m, display_name: m.title, photo_url: null, bio: m.description || '', work_experience: '',
-      availability_status: 'available', help_topics: [], links: [], specialties: m.category ? [m.category] : [],
-      tags: m.category ? [m.category] : [] };
+      availability_status: m.availability_status || 'open', help_topics: '', formats: [],
+      source_url: null, links: m.source_url ? [{label: 'Открыть источник', url: m.source_url}] : [],
+      specialties: m.category ? [m.category] : [], tags: m.category ? [m.category] : [] };
   }
   const application = (item) => ({ ...item, status: item.status==='pending'?'submitted':item.status, answers: {}, team_name: item.team });
   const json = (body,status=200) => new Response(JSON.stringify(body), { status, headers: {'Content-Type':'application/json'} });
@@ -207,6 +209,7 @@
     }
   };
   function mountExtensions() {
+    window.ITAMCourseArchive.mount(document.querySelector('[data-archive-query]'));
     const target = document.querySelector('.people-page .member-filter-toolbar');
     window.ITAMRecommendations.mount(target, data);
     const home = document.querySelector('.hero-page');
@@ -219,6 +222,8 @@
     });
   }
   const observer = new MutationObserver(mountExtensions);
-  observer.observe(document.getElementById('root'), { childList: true, subtree: true });
+  observer.observe(document.getElementById('root'), {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['data-archive-query'],
+  });
   started('/community/app/assets/index-Cj29zyWv.js');
 })();

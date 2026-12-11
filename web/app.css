@@ -33,3 +33,5 @@ dialog{border:1px solid var(--line);border-radius:17px;width:min(560px,calc(100v
 body{background-image:linear-gradient(to right,#ffffff07 1px,transparent 1px),linear-gradient(to bottom,#ffffff07 1px,transparent 1px);background-size:80px 80px;background-position:center top}body:before{display:none}
 @media(max-width:540px){#actions .checkin-header span{display:none}#actions .checkin-header{padding:9px;min-width:42px}.segment{margin-bottom:20px}.event-cover{min-height:180px}}
 @media(max-width:420px){.compact-card strong{font-size:13px}.compact-card small{font-size:11px}}
+
+.profile-avatar{position:relative;overflow:hidden}.profile-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}

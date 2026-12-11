@@ -20,6 +20,7 @@ import time
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from recommendations import recommend
+from public_catalog import import_public_catalog
 from community import (
     MAX_PHOTOS, PHOTO_LIMIT, SEED as COMMUNITY_SEED, create_post, init_community,
     post_detail, post_summary, public_post,
@@ -186,7 +187,6 @@ def init_db(db, demo):
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,role TEXT,consent INTEGER,profile TEXT);
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),expires INTEGER);
-        CREATE TABLE IF NOT EXISTS telegram_proofs(proof TEXT PRIMARY KEY, expires INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,owner INTEGER,data TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS records_kind_owner ON records(kind,owner);
         CREATE TABLE IF NOT EXISTS links(kind TEXT,owner INTEGER, target TEXT,stamp TEXT,
@@ -259,29 +259,46 @@ def init_db(db, demo):
     seed_ai_agents_demo_event(db)
 
 
-def auth_telegram(raw, token, clock=None):
-    if not isinstance(raw, str) or not raw or len(raw) > 16000:
-        raise Error(401, "Откройте приложение из Telegram")
-    pairs = parse_qsl(raw, strict_parsing=False, keep_blank_values=True, max_num_fields=50)
-    data = dict(pairs)
-    if len(pairs) != len(data):
-        raise Error(401, "Не удалось проверить вход")
-    received = data.pop("hash", "")
-    check = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
-    key = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
-    actual = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
+def telegram_identity(raw, token):
     try:
+        if not isinstance(raw, str) or not raw or len(raw) > 16000:
+            raise ValueError()
+        pairs = parse_qsl(raw, keep_blank_values=True, max_num_fields=50)
+        data = dict(pairs)
+        if len(pairs) != len(data):
+            raise ValueError()
+        proof = data.pop("hash")
+        check = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        secret = hmac.digest(b"WebAppData", token.encode(), "sha256")
+        expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not re.fullmatch(r"[a-f0-9]{64}", proof) or not hmac.compare_digest(proof, expected):
+            raise ValueError()
         stamp = int(data["auth_date"])
+        if not -30 <= time.time() - stamp <= 600:
+            raise ValueError()
         user = json.loads(data["user"])
         ident = user["id"]
-        age = (time.time() if clock is None else clock) - stamp
-        if not isinstance(ident, int) or isinstance(ident, bool) or ident <= 0 or age > 3600 or age < -30:
+        if type(ident) is not int or not 0 < ident < 2**52:
             raise ValueError()
-    except (ValueError, TypeError, KeyError):
-        raise Error(401, "Данные входа устарели. Откройте приложение заново")
-    if not re.fullmatch(r"[a-f0-9]{64}", received) or not hmac.compare_digest(received, actual):
-        raise Error(401, "Не удалось проверить вход")
-    return user, received, stamp
+    except (ValueError, KeyError, TypeError):
+        raise Error(401, "Откройте миниапку заново из Telegram") from None
+    return user, proof, stamp
+
+
+def telegram_photo(value):
+    if not isinstance(value, str) or len(value) > 2048:
+        return ""
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ""
+        if url.scheme == "https" and not url.username and (
+            host == "t.me" or host == "telegram.org" or host.endswith(".telegram.org")
+            or host.endswith(".telegram-cdn.org")
+        ):
+            return value
+    except ValueError:
+        pass
+    return ""
 
 
 def token_hash(token):
@@ -403,13 +420,15 @@ def admin_fields(kind, body, current=None):
 
 
 class App:
-    def __init__(self, path, demo, token="", owners=()):
+    def __init__(self, path, demo, telegram_token=''):
         self.path = path
         self.demo = demo
-        self.token = token
-        self.owners = set(owners)
+        self.telegram_token = telegram_token
         with self.db() as db:
             init_db(db, demo)
+            if telegram_token:
+                db.execute("CREATE TABLE IF NOT EXISTS telegram_proofs(proof TEXT PRIMARY KEY, expires INTEGER NOT NULL)")
+            import_public_catalog(db, add, records, update, demo)
 
     @contextmanager
     def db(self):
@@ -434,24 +453,24 @@ class App:
         bits = [x for x in path.split("/") if x]
         key = "/".join(bits)
         if key == "config" and method == "GET":
-            return {"demo": self.demo, "telegram": bool(self.token)}
+            return {"demo": self.demo, "telegram": True} if self.telegram_token else {"demo": self.demo}
         if key == "demo/session" and method == "POST" and self.demo:
             ident = 102 if body.get("role") == "admin" else 101
             return {"token": session(db, ident), "user": row_user(db, ident)}
-        if key == "auth/telegram" and method == "POST" and self.token:
-            try:
-                tg, proof, stamp = auth_telegram(body.get("init_data", ""), self.token)
-            except ValueError:
-                raise Error(401, "Не удалось проверить вход")
+        if key == "auth/telegram" and method == "POST" and self.telegram_token:
+            tg, proof, stamp = telegram_identity(body.get("init_data"), self.telegram_token)
             ident = tg["id"]
+            name = short(" ".join(short(tg.get(field), 100) for field in ("first_name", "last_name")).strip(), 100)
+            username = short(tg.get("username"), 40)
             db.execute("BEGIN IMMEDIATE")
-            db.execute("DELETE FROM telegram_proofs WHERE expires<=?", (int(time.time()),))
-            if not db.execute("INSERT OR IGNORE INTO telegram_proofs VALUES(?,?)", (proof, stamp + 3601)).rowcount:
-                raise Error(409, "Откройте Mini App заново")
-            insert_user(db, ident, short(tg.get("first_name"), 100) or "Участник",
-                        short(tg.get("username"), 40), "admin" if ident in self.owners else "student")
-            if ident in self.owners:
-                db.execute("UPDATE users SET role='admin' WHERE id=?", (ident,))
+            db.execute("DELETE FROM telegram_proofs WHERE expires < ?", (int(time.time()),))
+            if not db.execute("INSERT OR IGNORE INTO telegram_proofs VALUES(?,?)", (proof, stamp + 600)).rowcount:
+                raise Error(409, "Откройте миниапку заново из Telegram")
+            insert_user(db, ident, name or "Участник ITAM", username)
+            user = row_user(db, ident)
+            profile = user["profile"]
+            profile.update(username=username, telegram_photo=telegram_photo(tg.get("photo_url")))
+            db.execute("UPDATE users SET profile=? WHERE id=?", (dump(profile), ident))
             return {"token": session(db, ident), "user": row_user(db, ident)}
         user = self.identity(db, auth)
         uid = user["id"]
@@ -767,7 +786,7 @@ class App:
             if len(parts) == 2 and method == "PATCH":
                 ident = positive(parts[1])
                 role = body.get("role")
-                if role not in {"student", "admin"} or ident == uid or ident in self.owners:
+                if role not in {"student", "admin"} or ident == uid:
                     raise Error(400, "Это назначение нельзя изменить")
                 row_user(db, ident)
                 db.execute("UPDATE users SET role=? WHERE id=?", (role, ident))
@@ -861,7 +880,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; font-src 'self' https://itatmisis.ru; img-src 'self' https://itatmisis.ru https://misis.ru; object-src 'none'; base-uri 'none'")
+        scripts = " https://telegram.org" if self.app.telegram_token else ""
+        photos = " https://t.me https://telegram.org https://*.telegram.org https://*.telegram-cdn.org" if self.app.telegram_token else ""
+        self.send_header("Content-Security-Policy", f"default-src 'self'; script-src 'self'{scripts}; style-src 'self'; font-src 'self' https://itatmisis.ru; img-src 'self' https://itatmisis.ru https://misis.ru{photos}; object-src 'none'; base-uri 'none'")
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -890,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
             assets = {"/": ("index.html", "text/html"), "/local": ("index.html", "text/html"),
                       "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css"),
                       "/recommendations-ui.js": ("recommendations-ui.js", "text/javascript"),
+                      "/archive-courses.js": ("archive-courses.js", "text/javascript"),
+                      "/archive-courses.css": ("archive-courses.css", "text/css"),
                       "/recommendations.css": ("recommendations.css", "text/css"),
                       "/community-ui.js": ("community-ui.js", "text/javascript"),
                       "/community.css": ("community.css", "text/css")}
@@ -958,19 +981,18 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", action="store_true", help="Enable real Telegram login on a separate database")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--db", type=Path)
+    parser.add_argument("--telegram", action="store_true", help="Enable Telegram Mini App sign-in")
     args = parser.parse_args()
-    if not args.live and args.host not in {"127.0.0.1", "localhost"}:
+    if args.host not in {"127.0.0.1", "localhost"}:
         parser.error("Демо допускается только на loopback")
-    token = os.environ.get("ITAM_BOT_TOKEN", "") if args.live else ""
-    if args.live and not token:
-        parser.error("Для реального входа нужен ITAM_BOT_TOKEN")
-    owners = [int(x) for x in os.environ.get("ITAM_ADMIN_IDS", "").split(",") if x.strip()]
-    path = args.db or ROOT / ("itam-live.sqlite3" if args.live else "itam-demo.sqlite3")
-    app = App(path, not args.live, token, owners)
+    token = os.environ.get("ITAM_BOT_TOKEN", "").strip() if args.telegram else ""
+    if args.telegram and not token:
+        parser.error("Для входа через Telegram задайте ITAM_BOT_TOKEN")
+    default_db = "itam-telegram.sqlite3" if args.telegram else "itam-demo.sqlite3"
+    app = App(args.db or ROOT / default_db, not args.telegram, token)
     with ThreadingHTTPServer((args.host, args.port), partial(Handler, app=app)) as server:
         print(f"ITAM: http://{args.host}:{server.server_port}/", flush=True)
         try:
