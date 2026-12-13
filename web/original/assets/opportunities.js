@@ -42,50 +42,45 @@
     intro.append(el('h1','',courses?'Курсы ITAM':'Клубы ITAM'),
       el('p','',courses?'Выберите курс текущего семестра или изучайте материалы прошлых лет в архиве.':
       'Выберите клуб, чтобы узнать о его проектах, встречах и участниках.'));
-    const grid=el('div','op-grid');
+    const grid=el('div',courses?'archive-courses__grid':'op-grid');
     root.replaceChildren(intro,grid);
     if (error || loading || !items.length) {
       grid.append(el('p','op-empty',error || (loading?'Загрузка…':courses?'Пока нет действующих курсов':'Пока нет клубов')));
     }
     for (const [index,item] of items.entries()) {
-      const link=courses && /^https:\/\//.test(item.source_url || '');
-      const card=el(link?'a':'button','op-tile '+(courses?'op-course':'op-club'));
+      const fallback=item.cover_image_url || item.logo_url || item.image_url;
+      if (courses) {
+        const card=el('article','archive-courses__card op-course');
+        const slug=item.slug?.replace(/^itam-edu-2026-autumn-/, '');
+        window.ITAMCourseArchive.fillCard(card,{
+          name:item.title,
+          summary:item.description,
+          semester:item.category,
+          source:window.ITAMCourseArchive.bannerFor(item.source_url),
+          fallback,
+          club:item.club_name || item.attribution?.lead_club?.title || window.ITAMCourseArchive.clubNames[slug],
+          start:item.start_date || item.starts_at || item.date,
+        });
+        grid.append(card);
+        continue;
+      }
+
+      const card=el('button','op-tile op-club');
       const palette=['violet','pink','green','red','gold','cyan','amber'];
       card.dataset.tone=palette[index%palette.length];
-      if (link) {
-        card.href=item.source_url;
-        card.target='_blank';
-        card.rel='noopener noreferrer';
-      } else {
-        card.type='button';
-        card.onclick=()=>open(item);
-      }
+      card.type='button';
+      card.onclick=()=>open(item);
       const art=el('span','op-art');
-      const src=item.cover_image_url || item.logo_url || item.image_url;
-      if (src) {
+      if (fallback) {
         const image=el('img','');
         image.loading='lazy';
         image.alt='';
         image.onerror=()=>image.remove();
-        image.src=src;
+        image.src=fallback;
         art.append(image);
       }
       card.append(art,el('strong','op-name',item.title));
-      if (!courses && item.description) card.append(el('span','op-club-summary',item.description));
-      if (courses) {
-        const meta=el('span','op-meta');
-        const club=item.club_name || item.attribution?.lead_club?.title;
-        const level=item.level || item.difficulty;
-        const start=item.start_date || item.date;
-        const date=start ? new Date(start) : null;
-        const label=date && Number.isFinite(date.getTime())
-          ? 'Начало ' + date.toLocaleDateString('ru-RU',{year:'2-digit',month:'2-digit',day:'2-digit'})
-          : '';
-        meta.append(el('span','op-tag',club),el('span','op-level',level),el('span','op-start',label));
-        card.append(meta);
-        card.title=[item.category,item.description].filter(Boolean).join(' · ');
-        if(!link) card.append(el('span','op-join',item.subscribed?'Вы записаны':'Записаться на курс'));
-      }
+      if (item.description) card.append(el('span','op-club-summary',item.description));
       grid.append(card);
     }
     if(courses) {

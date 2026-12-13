@@ -61,12 +61,12 @@
       remaining_capacity: null, next_occurrence: occurrence, occurrences: [occurrence], upcoming_occurrences: [occurrence] };
   }
   function course(e) {
-    return { ...event(e), series_type: 'course', entity_type: 'series', subscribed: false, description: e.description||'' };
+    return { ...event(e), series_type: 'course', entity_type: 'series', subscribed: !!e.subscribed, description: e.description||'' };
   }
   function article(a, club = false) {
     return { ...a, id: club ? a.id + 1000000 : a.id, slug: slug(a), description: a.description || '',
-      body: a.description || '', summary: a.description || '', excerpt: a.description || '',
-      article_type: club ? 'club' : 'opportunity', section_slug: club ? 'clubs' : 'opportunities',
+      body: a.body || a.description || '', summary: a.description || '', excerpt: a.description || '',
+      article_type: club ? 'club' : (a.article_type || 'opportunity'), section_slug: club ? 'clubs' : (a.section_slug || 'opportunities'),
       entity_type: club ? 'club' : 'article', entity_id: a.id,
       links: a.source_url ? [{label: 'Открыть источник', url: a.source_url}] : [], sections: [], tags: [],
       cover_image_url: a.cover_image_url || null, attribution };
@@ -76,10 +76,10 @@
       communication_topics: array(p.communication_topics), looking_for: facets(p.looking_for), can_help_with: facets(p.can_help_with) };
   }
   function mentor(m) {
-    return { ...m, display_name: m.title, photo_url: null, bio: m.description || '', work_experience: '',
-      availability_status: m.availability_status || 'open', help_topics: '', formats: [],
+    return { ...m, display_name: m.title, photo_url: m.photo_url || null, bio: m.description || '', work_experience: m.work_experience || '',
+      availability_status: m.availability_status || 'open', help_topics: m.help_topics || '', formats: [],
       source_url: null, links: m.source_url ? [{label: 'Открыть источник', url: m.source_url}] : [],
-      specialties: m.category ? [m.category] : [], tags: m.category ? [m.category] : [] };
+      specialties: m.specialties || (m.category ? [m.category] : []), tags: m.tags || m.specialties || (m.category ? [m.category] : []) };
   }
   const application = (item) => ({ ...item, status: item.status==='pending'?'submitted':item.status, answers: {}, team_name: item.team });
   const json = (body,status=200) => new Response(JSON.stringify(body), { status, headers: {'Content-Type':'application/json'} });
@@ -140,7 +140,10 @@
       }
       if(key==='events'&&method==='GET')return json((await data(key,method,payload,signal)).map(event));
       if(/^events\/\d+$/.test(key)&&method==='GET')return json(event(await data(key,method,payload,signal)));
-      if(key==='series'&&method==='GET')return json((await data('series')).map(course));
+      if(key==='series'&&method==='GET'){
+        const [courses,subscriptions]=await Promise.all([data('series'),data('me/subscriptions')]);
+        return json(courses.map(item=>course({...item,subscribed:subscriptions.includes('series:'+item.id)})));
+      }
       if(key==='knowledge/sections'&&method==='GET')return json(listSections);
       if(key==='knowledge/articles'&&method==='GET'){
         const [articles,clubs]=await Promise.all([data('knowledge/articles'),data('clubs')]);
@@ -154,6 +157,7 @@
         }
         return json(article(await data(key)));
       }
+      if(key.startsWith('knowledge/article-by-slug/')&&method==='GET')return json(article(await data(key)));
       if(key==='members'&&method==='GET')return json((await data(key+url.search,method,payload,signal)).map(member));
       if(/^members\/\d+$/.test(key)&&method==='GET')return json(member(await data(key)));
       if(/^clubs\/\d+\/members$/.test(key)&&method==='GET')return json((await data(key)).map(member));

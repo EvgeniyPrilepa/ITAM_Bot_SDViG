@@ -42,22 +42,15 @@ body:has(.op-dock) .partner-footer {padding-bottom:72px}
   text-align:left; color:#fafafa; font:inherit; cursor:pointer; text-decoration:none; overflow-wrap:anywhere;
 }
 .op-art { display:block; aspect-ratio:1.12; background:#000; border:1px solid #656568; border-radius:5px; overflow:hidden }
-.op-club .op-art {aspect-ratio:1.32}
-.op-course .op-art {aspect-ratio:1.4}
-.op-art img {width:100%;height:100%;object-fit:contain}
+.op-grid .op-art {aspect-ratio:16/9; width:100%; box-sizing:border-box; flex:none}
+.op-art img {display:block;width:100%;height:100%;object-fit:contain}
 .op-name { margin:6px 2px 2px; letter-spacing:-.02em; line-height:1.15; font-size:clamp(15px,4.6vw,22px); font-weight:650 }
 .op-name { overflow-wrap:anywhere; }
-.op-club .op-name,.op-course .op-name {margin-top:3px}
+.op-club .op-name {margin-top:3px}
 .op-club-summary {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
   min-height:2lh; overflow:hidden; overflow-wrap:anywhere;
   margin:1px 2px 2px; color:#c0c0c3; line-height:1.3;
   font-size:clamp(12px,3.55vw,15px);
 }
-.op-tag { align-self:start; margin:0 2px 4px; background:var(--tone); color:#201d25; border-radius:6px; font-size:clamp(12px,3.55vw,14px); padding:1px 5px }
-.op-meta { display:flex; flex-direction:column; margin-top:auto }
-.op-meta > span { min-height:1.24em }
-.op-meta > span:empty { visibility:hidden }
-.op-level,.op-start,.op-join { margin:0 2px 3px; font-size:clamp(12px,3.55vw,15px); line-height:1.26; color:#c0c0c3 }
-.op-join {color:#ccc4ff;margin-top:auto}
 @media(min-width:540px){.op-grid{gap:14px}.op-grid .op-tile{padding:10px;border-radius:12px}.op-art{border-radius:8px}.op-intro{margin-bottom:20px}}

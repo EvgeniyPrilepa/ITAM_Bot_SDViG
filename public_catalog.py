@@ -1,7 +1,9 @@
 """Published ITAM catalog snapshot collected on 2026-12-11."""
 
+from datetime import date, timedelta
 from hashlib import sha256
 from pathlib import Path
+from random import Random
 
 ITAM = "https://itatmisis.ru"
 EDUCATION = "https://edu.itatmisis.ru"
@@ -10,18 +12,20 @@ MISIS_PUBLIC_CLUBS = "https://www.en.misis.ru/students/card_student/communities/
 
 COURSES = (
     ("3d-game-art", "3D Game Art", "Полигональное моделирование и игровая графика в Blender."),
-    ("advanced-golang", "Advanced Golang", "Продвинутые темы Go и практические занятия."),
     ("classic-ml", "Classic ML", "Классические методы машинного обучения."),
-    ("ctf", "CTF Crash Course", "Введение в формат Capture the Flag."),
+    ("ctf", "CTF", "Введение в формат Capture the Flag."),
     ("flutter", "Flutter", "Интерфейсы и разработка мобильных приложений на Dart и Flutter."),
     ("frontend", "Frontend", "Основы веб-разработки: HTML, CSS и JavaScript."),
     ("touchdesigner", "TouchDesigner", "Нодовая среда TouchDesigner для интерактивной графики."),
-    ("analytics", "Аналитика", "Работа с данными, SQL и Python для анализа."),
-    ("backend-golang", "Бэкенд на Golang", "Серверная разработка на Go, базы данных и деплой."),
-    ("gamedesign", "Геймдизайн", "Основы геймдизайна и психология игрока."),
-    ("graphic-design", "Графический Дизайн", "Композиция, цвет, типографика и работа в Figma."),
-    ("product-design", "Продуктовый Дизайн", "Исследования, проектирование интерфейсов и дизайн-системы."),
+    ("analytics", "Analytics", "Работа с данными, SQL и Python для анализа."),
+    ("backend-golang", "Backend Go", "Серверная разработка на Go, базы данных и деплой."),
+    ("gamedesign", "Game Design", "Основы геймдизайна и психология игрока."),
+    ("graphic-design", "Graphic Design", "Композиция, цвет, типографика и работа в Figma."),
+    ("product-design", "Product Design", "Исследования, проектирование интерфейсов и дизайн-системы."),
 )
+
+ACM_COURSE_TITLE = "Секция ACM MISIS"
+COURSE_SLUG_PREFIX = "itam-edu-2026-autumn-"
 
 CLUBS = (
     ("hakaton", "Хакатон клуб", "Хакатоны, короткие соревнования и обмен опытом.", f"{ITAM}/club/hakaton"),
@@ -47,12 +51,7 @@ OPPORTUNITIES = (
     ("teamfinder", "Teamfinder", "Telegram-бот для поиска команды на хакатон.", "https://t.me/teamfinder_hack_bot"),
 )
 
-MENTORS = (
-    ("arseniy-koveshnikov", "Арсений Ковешников", "Дизайн и CG", "Наставник по дизайну и компьютерной графике.",
-     f"{ITAM}/team"),
-    ("vadim-porvatov", "Вадим Порватов", "Аналитика данных", "Консультации по исследовательской работе и публикациям.",
-     "https://info.itatmisis.ru/itam/programma-mentorstva/vadim-porvatov"),
-)
+MENTORS = ()
 
 # Exact signatures of the original placeholder records. Edited records stay visible.
 DEMO_PLACEHOLDERS = {
@@ -60,7 +59,6 @@ DEMO_PLACEHOLDERS = {
     ("clubs", "Design Club"): "Интерфейсы, дизайн и студенческие проекты.",
     ("courses", "Python для проектов"): "Практический курс по Python.",
     ("articles", "Как присоединиться к ITAM"): "Выбери клуб по интересам, заполни профиль и приходи на открытую встречу.",
-    ("mentors", "Мария"): "Помогаю с первыми ML-проектами и портфолио.",
 }
 
 
@@ -70,7 +68,7 @@ def import_public_catalog(db, add, records, update, demo):
         return
     owner = 102 if demo else None
     catalog = {
-        "courses": [(f"itam-edu-2026-autumn-{slug}", title, description,
+        "courses": [(COURSE_SLUG_PREFIX + slug, title, description,
                      f"{EDUCATION}/c/2026/autumn/{slug}", "Осень 2026")
                     for slug, title, description in COURSES],
         "clubs": [(f"itam-club-{slug}", title, description, url, "Клуб")
@@ -109,6 +107,43 @@ def import_public_catalog(db, add, records, update, demo):
             update(db, kind, previous["id"], {"status": "archived"})
 
 
+def sync_course_catalog(db, add, records, update, demo):
+    applied = db.execute("INSERT OR IGNORE INTO settings VALUES('miniapp_courses_20261213', '1')")
+    if not applied.rowcount:
+        return
+    folder = Path(__file__).resolve().parent / "web" / "course-covers"
+    titles = {slug: title for slug, title, _ in COURSES}
+    titles["acm-misis"] = ACM_COURSE_TITLE
+    entries = records(db, "courses")
+    if not any(item.get("slug") == COURSE_SLUG_PREFIX + "acm-misis" for item in entries):
+        entries.append(add(db, "courses", 102 if demo else None, {
+            "slug": COURSE_SLUG_PREFIX + "acm-misis",
+            "title": ACM_COURSE_TITLE,
+            "description": "Секция по спортивному программированию.",
+            "category": "Осень 2026",
+            "status": "published",
+        }))
+    for item in entries:
+        slug = item.get("slug", "")
+        if not slug.startswith(COURSE_SLUG_PREFIX):
+            continue
+        name = slug.removeprefix(COURSE_SLUG_PREFIX)
+        if name == "advanced-golang":
+            fields = {"status": "archived"}
+        elif name in titles:
+            fields = {"title": titles[name]}
+        else:
+            continue
+        picture = folder / (name + ".webp")
+        if picture.is_file():
+            content = picture.read_bytes()
+            image_id = sha256(content).hexdigest()[:32]
+            db.execute("INSERT OR IGNORE INTO community_photos VALUES(?,?,?)",
+                       (image_id, "image/webp", content))
+            fields["cover_image_url"] = "/community/photos/" + image_id
+        update(db, "courses", item["id"], fields)
+
+
 def import_club_covers(db, clubs, update):
     folder = Path(__file__).resolve().parent / "web" / "club-covers"
     for club in clubs:
@@ -116,7 +151,7 @@ def import_club_covers(db, clubs, update):
         if club.get("cover_image_url") or not slug.startswith("itam-club-"):
             continue
         name = slug.removeprefix("itam-club-")
-        if name not in ("acm", "ai-knowledge", "design", "gamedev", "hakaton", "robotics"):
+        if name not in ("acm", "ai-knowledge", "ctf", "design", "gamedev", "hakaton", "robotics"):
             continue
         picture = folder / (name + ".png")
         if not picture.is_file():
@@ -126,3 +161,25 @@ def import_club_covers(db, clubs, update):
         db.execute("INSERT OR IGNORE INTO community_photos VALUES(?,?,?)",
                    (image_id, "image/png", content))
         update(db, "clubs", club["id"], {"cover_image_url": "/community/photos/" + image_id})
+
+
+def import_lms_banners(db):
+    folder = Path(__file__).resolve().parent / "web" / "lms-course-banners"
+    for picture in folder.glob("*.webp"):
+        content = picture.read_bytes()
+        image_id = sha256(content).hexdigest()[:32]
+        db.execute("INSERT OR IGNORE INTO community_photos VALUES(?,?,?)",
+                   (image_id, "image/webp", content))
+
+
+def seed_demo_course_starts(db, courses, update):
+    slugs = sorted([slug for slug, _, _ in COURSES] + ["acm-misis"])
+    offsets = [index % 9 for index in range(len(slugs))]
+    Random(20260927).shuffle(offsets)
+    start = date(2026, 9, 27)
+    dates = {COURSE_SLUG_PREFIX + slug: (start + timedelta(days=offset)).isoformat()
+             for slug, offset in zip(slugs, offsets)}
+    for course in courses:
+        assigned = dates.get(course.get("slug"))
+        if assigned and not any(course.get(key) for key in ("start_date", "starts_at", "date")):
+            update(db, "courses", course["id"], {"start_date": assigned})

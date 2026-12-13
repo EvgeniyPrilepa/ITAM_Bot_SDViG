@@ -22,7 +22,7 @@ const afishaOpenHandlers = new WeakMap();
 // Shared by the Telegram and standalone versions of the events tab.
 window.mountAfisha = function (root, events, openEvent) {
   afishaOpenHandlers.set(root, openEvent);
-  if (root.querySelector('.af-calendar[open]')) return;
+
 
   function node(tag, cls, text) {
     const n = document.createElement(tag);
@@ -41,13 +41,18 @@ window.mountAfisha = function (root, events, openEvent) {
   const tabs = node('div','af-tabs');
   tabs.setAttribute('role','group');
   tabs.setAttribute('aria-label','Тип мероприятий');
-  head.append(node('h1','af-title','Мероприятия и соревнования'),intro,tabs);
+  head.append(node('h1','af-title','Мероприятия и соревнования'),intro);
   const grid = node('div','af-grid');
   function eventStyle(event, external) {
     const club = event.club_name || event.attribution?.lead_club?.title || clubs[event.title]?.[0] || 'ITAM';
     const color = {'Дизайн клуб':'pink','Хакатон клуб':'indigo','AI Knowledge Club':'teal'}[club] || 'purple';
     return { club, tone: external ? 'af-external' : 'af-' + color };
   }
+  const headingObserver = new ResizeObserver(entries => {
+    for (const {target} of entries) {
+      target.classList.toggle('af-wrapped', target.firstElementChild.getClientRects().length > 1);
+    }
+  });
   function card(event, external, timeOnly = false) {
     const { club, tone } = eventStyle(event, external);
     const button = node(timeOnly ? 'article' : 'button', 'af-card ' + tone);
@@ -65,8 +70,17 @@ window.mountAfisha = function (root, events, openEvent) {
       img.src = event.cover_image_url;
       art.append(img);
     } else if (event.title === 'Хакатон ITAM.Courses') art.classList.add('af-courses');
-    button.append(art,node('strong','af-name',event.title));
-    if (!external) button.append(node('span','af-club',club));
+    const heading = timeOnly ? button : node('span','af-heading');
+    const title = node('strong','af-name',event.title);
+    if (timeOnly) button.append(art,title);
+    else {
+      heading.append(title);
+      button.append(art,heading);
+    }
+    if (!external) {
+      heading.append(' ',node('span','af-club',club));
+      if (!timeOnly) headingObserver.observe(heading);
+    }
     const data = node('span','af-data');
     const date = node('span','');
     const location = node('span','');
@@ -86,17 +100,24 @@ window.mountAfisha = function (root, events, openEvent) {
     button.append(data);
     return button;
   }
-  function sectionItems(index) {
-    return events.filter(event =>
-      (event.activity_origin === 'external' || event.attribution?.activity_origin === 'external') === Boolean(index))
-      .sort((a,b) => (a.poster_order ?? Infinity) - (b.poster_order ?? Infinity));
-  }
+  const isExternal = event => event.activity_origin === 'external' || event.attribution?.activity_origin === 'external';
+  const ordered = [...events].sort((a,b) => (a.poster_order ?? Infinity) - (b.poster_order ?? Infinity));
+  const cards = ordered.map(event => card(event,isExternal(event)));
+  const empty = node('p','af-empty','Пока нет мероприятий');
+  grid.append(...cards,empty);
   function show(index) {
     root.dataset.afSection = index;
     Array.from(tabs.children).forEach((tab,i) => tab.setAttribute('aria-pressed',String(i===index)));
-    const items = sectionItems(index);
-    grid.replaceChildren(...items.map(e => card(e, index)));
-    if (!items.length) grid.append(node('p','af-empty','Пока нет мероприятий'));
+    let count = 0;
+    cards.forEach((item,i) => {
+      const visible = isExternal(ordered[i]) === Boolean(index);
+      item.inert = !visible;
+      item.classList.toggle('af-inactive', !visible);
+      item.classList.toggle('af-first', visible && count === 0);
+      if (visible) count++;
+    });
+    grid.classList.toggle('af-no-events', !count);
+    empty.hidden = !!count;
   }
   const calendarZone = {timeZone:'Europe/Moscow'};
   const eventTime = new Intl.DateTimeFormat('ru-RU', {hour:'2-digit', minute:'2-digit'});
@@ -126,17 +147,14 @@ window.mountAfisha = function (root, events, openEvent) {
     }
     return days;
   }
-  function showCalendar(index) {
-    const dialog = node('dialog','af-calendar');
-    dialog.setAttribute('aria-label', 'Календарь · ' + labels[index]);
+  function buildCalendar(launch, panel) {
+    const calendar = node('div','af-calendar');
+    panel.append(calendar);
     const toolbar = node('div','af-calendar-bar');
     const prev = panelButton('‹','', 'Предыдущий месяц');
     const next = panelButton('›','', 'Следующий месяц');
-    const close = panelButton('','af-modal-close', 'Закрыть календарь');
-    close.innerHTML = '<svg aria-hidden="true" viewBox="0 0 260 24" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M4 4 124 19 Q130 20 136 19 L256 4"/></svg>';
     const caption = node('h2','af-month');
     caption.setAttribute('aria-live', 'polite');
-    close.onclick = () => dialog.close();
     toolbar.append(prev,caption,next);
     const dates = node('div','af-dates');
     const preview = node('section','af-day-preview');
@@ -144,7 +162,7 @@ window.mountAfisha = function (root, events, openEvent) {
     preview.hidden = true;
     let activeDay;
     let heldPointer;
-    dialog.append(close, toolbar, node('p','af-calendar-kind',labels[index] + ' события'), dates, preview);
+    calendar.append(toolbar, dates, preview);
     function resetDay() {
       activeDay?.setAttribute('aria-expanded', 'false');
       activeDay = undefined;
@@ -153,7 +171,7 @@ window.mountAfisha = function (root, events, openEvent) {
       preview.replaceChildren();
     }
     const byDate = new Map();
-    for (const event of sectionItems(index)) {
+    for (const event of ordered) {
       for (const key of eventDays(event)) {
         if (!byDate.has(key)) byDate.set(key,[]);
         byDate.get(key).push(event);
@@ -162,13 +180,16 @@ window.mountAfisha = function (root, events, openEvent) {
     const [year, month] = dateKey.format(new Date()).split('-').map(Number);
     const monthStart = new Date(Date.UTC(year,month - 1,1,12));
 
+    if (root.dataset.afMonth) monthStart.setTime(Number(root.dataset.afMonth));
     function renderMonth() {
+      root.dataset.afMonth = monthStart.getTime();
       resetDay();
       caption.textContent = monthLabel.format(monthStart).replace(/ г\.$/, '');
       dates.replaceChildren(...['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(label => node('span','af-weekday',label)));
       const start = (monthStart.getUTCDay()+6)%7;
       const monthLength = new Date(Date.UTC(monthStart.getUTCFullYear(),monthStart.getUTCMonth()+1,0)).getUTCDate();
       const cells = Math.max(35, Math.ceil((start+monthLength)/7)*7);
+      dates.style.setProperty('--weeks',cells / 7);
       for (let i=0;i<cells;i++) {
         const day = i-start+1;
         if (day<1 || day>monthLength) {
@@ -182,7 +203,7 @@ window.mountAfisha = function (root, events, openEvent) {
           dates.append(node('span','af-day',String(day)));
           continue;
         }
-        const tones = [...new Set(items.map(event => eventStyle(event, index).tone))];
+        const tones = [...new Set(items.map(event => eventStyle(event, isExternal(event)).tone))];
         const name = dayLabel.format(date);
         const button = panelButton(String(day),'af-day af-day-mark ' + tones[0],name + ' · ' + items.map(event=>event.title).join(', '));
         button.dataset.date = dateKey.format(date);
@@ -224,24 +245,29 @@ window.mountAfisha = function (root, events, openEvent) {
 
     function positionPreview() {
       if (!activeDay) return;
-      const frame = dialog.getBoundingClientRect();
+      const frame = calendar.getBoundingClientRect();
       const anchor = activeDay.getBoundingClientRect();
       const inset = 8;
       const gap = 4;
-      const left = frame.left + dialog.clientLeft;
-      const top = frame.top + dialog.clientTop;
+      const left = frame.left + calendar.clientLeft;
+      const top = frame.top + calendar.clientTop;
       const width = Math.min(preview.classList.contains('af-day-preview--wide') ? 408 : 224,
-        dialog.clientWidth - inset * 2);
+        calendar.clientWidth - inset * 2);
       const x = anchor.left - left + (anchor.width - width) / 2;
       preview.style.width = width + 'px';
-      preview.style.left = Math.max(inset, Math.min(x, dialog.clientWidth - width - inset)) + 'px';
-      const below = Math.max(0, top + dialog.clientHeight - anchor.bottom - gap - inset);
-      const above = Math.max(0, anchor.top - top - gap - inset);
-      const cardHeight = preview.scrollHeight + preview.offsetHeight - preview.clientHeight;
+      preview.style.left = Math.max(inset, Math.min(x, calendar.clientWidth - width - inset)) + 'px';
+      const header = document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0;
+      const nav = document.querySelector('.tabbar, #navigation')?.getBoundingClientRect().top || innerHeight;
+      const below = Math.max(0, Math.min(nav, innerHeight) - anchor.bottom - gap - inset);
+      const above = Math.max(0, anchor.top - Math.max(header,0) - gap - inset);
+      preview.style.maxHeight = '';
+      preview.classList.toggle('af-day-preview--compact', preview.firstChild.childElementCount > 2);
+      if (preview.offsetHeight > Math.max(above,below)) preview.classList.add('af-day-preview--compact');
+      const cardHeight = preview.offsetHeight;
       const openAbove = below < cardHeight && above > below;
       preview.style.maxHeight = (openAbove ? above : below) + 'px';
       const y = openAbove ? anchor.top - gap - preview.offsetHeight : anchor.bottom + gap;
-      preview.style.top = (y - top + dialog.scrollTop) + 'px';
+      preview.style.top = (y - top + calendar.scrollTop) + 'px';
     }
 
     function showDay(button, items) {
@@ -250,7 +276,7 @@ window.mountAfisha = function (root, events, openEvent) {
       activeDay = button;
       button.setAttribute('aria-expanded','true');
       const cards = node('div','af-grid');
-      cards.append(...items.map(event => card(event,index,true)));
+      cards.append(...items.map(event => card(event,isExternal(event),true)));
       preview.replaceChildren(cards);
       preview.classList.toggle('af-day-preview--wide', items.length > 1);
       preview.hidden = false;
@@ -259,44 +285,17 @@ window.mountAfisha = function (root, events, openEvent) {
 
     prev.onclick = () => { monthStart.setUTCMonth(monthStart.getUTCMonth()-1); renderMonth(); };
     next.onclick = () => { monthStart.setUTCMonth(monthStart.getUTCMonth()+1); renderMonth(); };
-    dialog.addEventListener('click', event => {
-      if (!event.target.closest('.af-day-mark,.af-day-preview')) resetDay();
-    });
-    const nav = document.querySelector('.tabbar, #navigation');
-    const header = document.querySelector('.topbar');
-    function fitCalendar() {
-      const area = section.getBoundingClientRect();
-      const top = Math.max(12, (header?.getBoundingClientRect().bottom || 0) + 8);
-      const navTop = nav?.getBoundingClientRect().top || window.innerHeight;
-      const bottom = Math.max(12, window.innerHeight - navTop + 8);
-      dialog.style.setProperty('--af-calendar-width', area.width + 'px');
-      dialog.style.setProperty('--af-calendar-top', top + 'px');
-      dialog.style.setProperty('--af-calendar-bottom', bottom + 'px');
+    const observer = new ResizeObserver(positionPreview);
+    observer.observe(calendar);
+    function expand(open) {
+      resetDay();
+      root.dataset.afOpen = String(open);
+      launch.setAttribute('aria-expanded', String(open));
+      panel.inert = !open;
     }
-    fitCalendar();
-    const resize = new ResizeObserver(() => {
-      fitCalendar();
-      positionPreview();
-    });
-    resize.observe(section);
-    resize.observe(dialog);
-    if (header) resize.observe(header);
-    if (nav) resize.observe(nav);
-    window.addEventListener('resize', fitCalendar);
-    dialog.addEventListener('close', () => {
-      resize.disconnect();
-      window.removeEventListener('resize', fitCalendar);
-      dialog.remove();
-    }, {once:true});
-    section.append(dialog);
+    launch.onclick = () => expand(panel.inert);
     renderMonth();
-    dialog.showModal();
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      dialog.animate([
-        { opacity:0, transform:'translateY(120px)' },
-        { opacity:1, transform:'translateY(0)' },
-      ], {duration:520, easing:'cubic-bezier(.22,.61,.36,1)'});
-    }
+    expand(root.dataset.afOpen === 'true');
   }
   labels.forEach((text,index) => {
     const tab = node('button','',text);
@@ -305,11 +304,13 @@ window.mountAfisha = function (root, events, openEvent) {
     tabs.append(tab);
   });
   const section = node('div','afisha');
-  const launch = panelButton('Календарь', 'af-calendar-launch');
-  launch.setAttribute('aria-haspopup', 'dialog');
-  launch.onclick = () => showCalendar(Number(root.dataset.afSection || 0));
-  head.append(launch);
-  section.append(head,grid);
+  const launch = panelButton('','af-calendar-launch');
+  launch.innerHTML = '<span aria-hidden="true">📅</span> Календарь <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+  const panel = node('div','af-panel');
+  panel.id = 'af-calendar-panel';
+  launch.setAttribute('aria-controls',panel.id);
+  buildCalendar(launch,panel);
+  section.append(head,launch,panel,tabs,grid);
   root.replaceChildren(section);
   show(root.dataset.afSection === '1' ? 1 : 0);
 };

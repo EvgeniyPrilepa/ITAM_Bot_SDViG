@@ -12,26 +12,32 @@
   background: #19171c;
   color: #f5f2f8;
   text-decoration: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .archive-courses__card:hover,
 .archive-courses__card:focus-visible { border-color: #b19dce; }
+
+.archive-courses__banner {
+  position:relative;
+  aspect-ratio:5/2;
+  width:100%;
+  box-sizing:border-box;
+  overflow:hidden;
+  border:1px solid #49424e;
+  border-radius:8px;
+  background:#101013;
+}
 .archive-courses__card-heading {
-  display: grid;
-  align-content: end;
-  min-height: 65px;
-  gap: 3px;
-  padding: 9px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #342743, #241f2b);
-}
-.archive-courses__card[data-category="engineering"] .archive-courses__card-heading {
-  background: linear-gradient(135deg, #263a45, #1d2730);
-}
-.archive-courses__card[data-category="game"] .archive-courses__card-heading {
-  background: linear-gradient(135deg, #403342, #262130);
-}
-.archive-courses__card[data-category="product"] .archive-courses__card-heading {
-  background: linear-gradient(135deg, #40332e, #2c262c);
+  position:absolute;
+  inset:auto 0 0;
+  display:grid;
+  gap:1px;
+  padding:7px 6px 3px;
+  color:#fff;
+  background:linear-gradient(transparent,#0b0b10ee);
+  text-shadow:0 1px 3px #000;
 }
 .archive-courses__semester, .archive-courses__summary, .archive-courses__link {
   font-size: 12px;
@@ -41,3 +47,52 @@
 .archive-courses__name { margin: 0; color: inherit; font-size: 14px; line-height: 1.2; overflow-wrap: anywhere; }
 .archive-courses__summary { margin: 0 3px; color: #c2bac8; }
 .archive-courses__link { margin: auto 3px 2px; color: #d8c6f5; }
+
+
+.archive-courses__cover {
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+}
+.archive-courses__card-heading .archive-courses__semester {
+  font-size:clamp(9px,2.4vw,12px);
+  line-height:1.05;
+  color:#f1eef5;
+}
+.archive-courses__card-heading .archive-courses__name {
+  font-size:clamp(10px,2.8vw,15px);
+  line-height:1.08;
+}
+.op-course.archive-courses__card { cursor:default; }
+
+.archive-courses__footer {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:6px;
+  margin:auto 3px 1px;
+}
+.archive-courses__club {
+  border-radius:999px;
+  padding:2px 7px;
+  background:#83c1c6;
+  color:#162c32;
+  font-size:12px;
+  font-weight:600;
+  line-height:1.2;
+}
+.archive-courses__club--unknown { background:#302c36; color:#d0c8d6; }
+.archive-courses__start {
+  display:block;
+  color:#c2bac8;
+  font-size:12px;
+  line-height:1.3;
+}
+.archive-courses__start svg {
+  width:1.12em;
+  height:1.12em;
+  vertical-align:-.2em;
+  margin-right:4px;
+}
+.archive-courses__footer .archive-courses__link { margin:0; }

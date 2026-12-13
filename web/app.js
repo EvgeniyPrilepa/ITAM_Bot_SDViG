@@ -207,12 +207,17 @@ async function opportunities() {
         sect("Знания",grid(results.map(a=>genericCard(a,"article","Подробнее")),"Материалы по запросу не найдены"));
     }
     const section=state.op;
-    const items=await api(section==="courses"?"/series":"/clubs");
+    const isCourses=section==="courses";
+    const [items,subscriptions]=await Promise.all([
+      api(isCourses?"/series":"/clubs"),
+      isCourses?api("/me/subscriptions"):[],
+    ]);
+    if(isCourses) for(const item of items) item.subscribed=subscriptions.includes("series:"+item.id);
     const page=document.createElement("section");
     page.className="op-page";
     window.ITAMOpportunities.catalog(page,section,items,item=>{
       const action=section==="courses"?"subscription:series":"club";
-      click({dataset:{action,id:String(item.id),active:String(!!item.subscribed)}}).catch(handleError);
+      return click({dataset:{action,id:String(item.id),active:String(!!item.subscribed)}}).catch(handleError);
     });
     return page;
   }

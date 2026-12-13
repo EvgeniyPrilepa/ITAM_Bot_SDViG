@@ -20,7 +20,11 @@ import time
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from recommendations import recommend
-from public_catalog import import_club_covers, import_public_catalog
+from import_capture import import_index
+from public_catalog import (
+    OPPORTUNITIES, import_club_covers, import_lms_banners, import_public_catalog,
+    seed_demo_course_starts, sync_course_catalog,
+)
 from community import (
     MAX_PHOTOS, PHOTO_LIMIT, SEED as COMMUNITY_SEED, create_post, init_community,
     post_detail, post_summary, public_post, parse_submission, save_photos,
@@ -626,6 +630,25 @@ def article_request(db, user, method, parts, query, body, content_type, raw):
     raise Error(404, "Действие недоступно")
 
 
+
+def import_bundled_knowledge(db):
+    directory = ROOT / "bundled_catalog"
+    indices = {section: directory / section / "index.json" for section in ("mentors", "knowledge")}
+    if not all(index.is_file() for index in indices.values()):
+        return {}
+    applied = db.execute("INSERT OR IGNORE INTO settings VALUES ('bundled_knowledge_20261213', '1')")
+    if not applied.rowcount:
+        return {}
+    counts = {section: import_index(db, index, section, add, records, update)
+              for section, index in indices.items()}
+    seed_articles = {f"itam-project-{slug}": (title, description)
+                     for slug, title, description, _ in OPPORTUNITIES}
+    for item in published(db, "articles"):
+        if (item.get("title"), item.get("description")) == seed_articles.get(item.get("slug")):
+            update(db, "articles", item["id"], {"status": "archived"})
+    return counts
+
+
 class App:
     def __init__(self, path, demo, telegram_token=''):
         self.path = path
@@ -643,7 +666,12 @@ class App:
             if telegram_token:
                 db.execute("CREATE TABLE IF NOT EXISTS telegram_proofs(proof TEXT PRIMARY KEY, expires INTEGER NOT NULL)")
             import_public_catalog(db, add, records, update, demo)
+            sync_course_catalog(db, add, records, update, demo)
+            if demo:
+                import_bundled_knowledge(db)
+                seed_demo_course_starts(db, published(db, "courses"), update)
             import_club_covers(db, published(db, "clubs"), update)
+            import_lms_banners(db)
 
     @contextmanager
     def db(self):
