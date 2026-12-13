@@ -1,2 +1,4 @@
 @echo off
-python -B "%~dp0app.py" %*
+cd /d "%~dp0"
+python -B app.py --open
+pause

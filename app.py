@@ -20,10 +20,10 @@ import time
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from recommendations import recommend
-from public_catalog import import_public_catalog
+from public_catalog import import_club_covers, import_public_catalog
 from community import (
     MAX_PHOTOS, PHOTO_LIMIT, SEED as COMMUNITY_SEED, create_post, init_community,
-    post_detail, post_summary, public_post,
+    post_detail, post_summary, public_post, parse_submission, save_photos,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -180,6 +180,78 @@ def seed_ai_agents_demo_event(db):
         "source_url": "https://t.me/itatmisis/1890",
     })
     set_link(db, "plan", 101, event["id"], True)
+
+
+def seed_demo_schedule(db):
+    seed = db.execute("INSERT OR IGNORE INTO settings VALUES('demo_courses_dec15_v1', '1')")
+    if not seed.rowcount:
+        return
+    for event in records(db, "events", 102):
+        if event["title"] == "Мастер-класс по ИИ-агентам" and not event.get("cover_image_url"):
+            update(db, "events", event["id"], {"cover_image_url": "/ai-agents.webp"})
+        elif event["title"] == "Как устроен дататон" and event["venue"] == "Коворкинг, аудитория 204":
+            set_link(db, "plan", 101, event["id"], False)
+    hackathon = add(db, "events", 102, {
+        "title": "Хакатон ITAM.Courses",
+        "date": "2026-12-15T16:15:00+03:00",
+        "venue": "Б-1",
+        "category": "Хакатон",
+        "description": "Для участия в хакатоне нужна регистрация.",
+        "status": "published",
+        "participation_policy": "registration",
+        "registration_open": True,
+    })
+    set_link(db, "plan", 101, hackathon["id"], True)
+
+
+def seed_demo_afisha(db):
+    if not db.execute("INSERT OR IGNORE INTO settings VALUES('demo_afisha_dec15_v1','1')").rowcount:
+        return
+    for event in records(db, "events", 102):
+        if event.get("title") == "Хакатон ITAM.Courses" and event.get("date", "").startswith("2026-12-15"):
+            update(db, "events", event["id"], {
+                "category": "Соревнование", "poster_order": 1,
+                "poster_days": "9·15", "poster_place": "Очно-Онлайн",
+                "description": "Соревнование проходит 9 и 15 декабря очно и онлайн. Для участия нужна регистрация.",
+            })
+            break
+
+
+def seed_afisha_examples(db):
+    if not db.execute("INSERT OR IGNORE INTO settings VALUES('afisha_examples_v2','1')").rowcount:
+        return
+    examples = [
+        ("Хакатон Евгения", 9, "19:00", "Б-1135", "Хакатон клуб"),
+        ("Дизайн митап 1", 10, "04:43", "Онлайн", "Дизайн клуб"),
+        ("Фестиваль ИКН", 7, "19:00", "Актовый зал Б", "ITAM"),
+        ("Дизайн митап 2", 11, "05:53", "Онлайн", "Дизайн клуб"),
+        ("Авиахак", 9, "19:00", "Б-1135", None),
+        ("Лекция в Сбере", 10, "04:43", "Онлайн", None),
+        ("Хакатон Мостех", 7, "19:00", "Актовый зал Б", None),
+        ("Дизайн митап 2", 11, "05:53", "Онлайн", None),
+    ]
+    existing = records(db, "events", 102)
+    for order, (title, day, time, venue, club) in enumerate(examples, -8):
+        origin = "internal" if club else "external"
+        date = f"2026-12-{day:02d}T{time}:00+03:00"
+        data = dict(title=title, date=date, venue=venue, club_name=club, activity_origin=origin,
+                    category=club or "Внешнее мероприятие", poster_order=order, status="published",
+                    afisha_example=True, description=f"{club or 'Внешнее мероприятие'} · {day} декабря, {time} · {venue}")
+        match = next((e for e in existing if e.get("title")==title and e.get("date")==date
+                      and e.get("activity_origin")==origin), None)
+        if match:
+            update(db, "events", match["id"], data)
+        else:
+            add(db, "events", 102, data)
+
+
+def retire_demo_lecture(db):
+    if not db.execute("INSERT OR IGNORE INTO settings VALUES('demo_retire_lecture_v1','1')").rowcount:
+        return
+    for event in records(db, "events", 102):
+        if (event.get("poster_order") == 2 and event.get("title") == "Общаемся с Батюшкой"
+                and event.get("date") == "2026-12-15T19:00:00+03:00"):
+            update(db, "events", event["id"], {"status": "archived"})
 
 
 def init_db(db, demo):
@@ -419,6 +491,141 @@ def admin_fields(kind, body, current=None):
     return data
 
 
+TOPICS = ["Хакатоны", "Проекты", "ML", "Веб", "Гайды", "Python", "Дизайн"]
+
+
+def seed_articles(db):
+    examples = [
+        (103, "Почему модель ошибалась на новых участниках", "ML,Python", 12,
+         "На первой проверке мы случайно разделили строки, хотя у каждого участника было несколько записей. Модель узнавала знакомых людей.\n\nМы сгруппировали строки по ID участника и повторили проверку с GroupKFold. Теперь все записи одного человека попадали в одну часть выборки.\n\nДля самопроверки сравните множества ID в обучении и валидации. Их пересечение должно быть пустым.",
+         "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GroupKFold.html"),
+        (106, "Первый хакатон. Как мы собрали демо за выходные", "Хакатоны,Проекты", 23,
+         "В пятницу мы нарисовали три экрана и выбрали один сценарий для жюри. Пользователь загружает таблицу, выбирает столбец и получает график.\n\nУтром в субботу фронтенд уже работал на тестовом JSON. К вечеру подключили расчёты и прогнали сценарий на чужом файле. Так мы обнаружили, что разделителем бывает точка с запятой.\n\nНа защиту взяли два примера и короткую запись демо.", ""),
+        (104, "Как проверить форму на маленьком экране", "Гайды,Веб,Дизайн", 7,
+         "Откройте форму при ширине 360 пикселей и введите в название проекта длинную ссылку. Проверьте переносы и доступность кнопки отправки.\n\nЗатем откройте клавиатуру на телефоне. Если поле скрыто, проверьте высоту контейнера и прокрутку внутри диалога.", ""),
+    ]
+    for hours, (author, title, topics, likes, text, url) in enumerate(examples, 1):
+        stamp = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        add(db, "lab_articles", author, dict(team=title, description=text, topics=topics.split(","),
+            demo_likes=likes, source_url=url, status="published", photos=[], created_at=stamp))
+
+
+def article_request(db, user, method, parts, query, body, content_type, raw):
+    uid = user["id"]
+    admin = user["role"] == "admin"
+    kind = "lab_articles"
+    people = {person["id"]: person for person in visible_members(db)}
+
+    def present(item, detail=False):
+        result = post_detail(db, item, uid, row_user) if detail else public_post(db, item, uid)
+        person = people.get(item["owner"])
+        result["author"] = person["display_name"] if person else "Участник ITAM"
+        result["profile"] = {key: person.get(key) for key in
+            ("educational_group", "bio", "communication_topics", "can_help_with", "clubs")} if person else None
+        if item["status"] == "published":
+            result.pop("note", None)
+        return result
+
+    if not parts and method == "GET":
+        tab = query.get("tab", "new")
+        items = records(db, kind)
+        if tab == "mine":
+            items = [item for item in items if item["owner"] == uid]
+        elif tab == "review":
+            if not admin:
+                raise Error(403, "Требуется роль организатора")
+            items = [item for item in items if item["status"] == "review"]
+        else:
+            items = [item for item in items if item["status"] == "published"]
+            if tab == "best":
+                cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+                items = [item for item in items if datetime.fromisoformat(item["created_at"]) >= cutoff]
+        topic = query.get("topic")
+        posts = [present(item) for item in items if not topic or topic in item["topics"]]
+        posts.sort(key=lambda post: post["created_at"], reverse=True)
+        if tab == "best":
+            posts.sort(key=lambda post: post["likes"], reverse=True)
+        return {"posts": posts, "topics": TOPICS}
+
+    item = None
+    if parts:
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", parts[0]):
+            raise Error(404, "Статья не найдена")
+        item = get_rec(db, kind, int(parts[0]))
+        if item["status"] != "published" and item["owner"] != uid and not (admin and item["status"] == "review"):
+            raise Error(404, "Статья не найдена")
+        if len(parts) == 1 and method == "GET":
+            return present(item, True)
+
+    if len(parts) <= 1 and method == "POST":
+        if item and (item["owner"] != uid or item["status"] not in ("draft", "revision")):
+            raise Error(409, "Статья уже отправлена")
+        fields, images = parse_submission(content_type, raw, Error, article=True)
+        status = fields.pop("action", "")
+        topics = list_value(fields.get("topics"))
+        if status not in ("draft", "review") or not topics or not set(topics) <= set(TOPICS):
+            raise Error(400, "Выберите тему и действие")
+        url = fields.get("source_url", "")
+        if url and (not valid_url(url) or not url.startswith("https://")):
+            raise Error(400, "Укажите ссылку с https://")
+        photos = save_photos(db, images) if images else (item or {}).get("photos", [])
+        fields.update(status=status, topics=topics, photos=photos)
+        if item:
+            return present(update(db, kind, item["id"], fields))
+        return present(add(db, kind, uid, fields))
+
+    if parts[1:] == ["moderate"] and method == "POST":
+        if not admin:
+            raise Error(403, "Требуется роль организатора")
+        if item["status"] != "review":
+            raise Error(409, "Статья уже рассмотрена")
+        status = body.get("status")
+        note = short(body.get("note"), 1000)
+        if status not in ("published", "revision") or (status == "revision" and not note):
+            raise Error(400, "Укажите, что нужно исправить")
+        fields = {"status": status, "note": note if status == "revision" else ""}
+        if status == "published":
+            fields["created_at"] = now()
+        return present(update(db, kind, item["id"], fields))
+
+    if item and item["status"] == "published":
+        if parts[1:] == ["like"] and method == "PUT" and isinstance(body.get("liked"), bool):
+            if body["liked"]:
+                db.execute("INSERT OR IGNORE INTO community_likes VALUES(?,?)", (parts[0], uid))
+            else:
+                db.execute("DELETE FROM community_likes WHERE post_id=? AND user_id=?", (parts[0], uid))
+            return post_summary(db, item, uid)
+        def check_comment(cid):
+            if (type(cid) is not int or not 0 < cid < 2**63 or not db.execute(
+                    "SELECT 1 FROM community_comments WHERE id=? AND post_id=?", (cid, parts[0])).fetchone()):
+                raise Error(404, "Комментарий не найден")
+
+        if (len(parts) == 4 and parts[1] == "comments" and parts[3] == "like"
+                and method == "PUT" and re.fullmatch(r"[1-9][0-9]{0,17}", parts[2])):
+            cid = int(parts[2])
+            check_comment(cid)
+            liked = body.get("liked")
+            if not isinstance(liked, bool):
+                raise Error(400, "Укажите состояние лайка")
+            if liked:
+                db.execute("INSERT OR IGNORE INTO community_comment_likes VALUES(?,?)", (cid, uid))
+            else:
+                db.execute("DELETE FROM community_comment_likes WHERE comment_id=? AND user_id=?", (cid, uid))
+            count = db.execute("SELECT COUNT(*) FROM community_comment_likes WHERE comment_id=?", (cid,)).fetchone()[0]
+            return {"liked": liked, "likes": count}
+        if parts[1:] == ["comments"] and method == "POST":
+            text = body.get("body")
+            if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000:
+                raise Error(400, "Введите от 1 до 1000 символов")
+            parent = body.get("parent_id")
+            if parent is not None:
+                check_comment(parent)
+            db.execute("INSERT INTO community_comments(post_id,user_id,body,created_at,parent_id) VALUES(?,?,?,?,?)",
+                       (parts[0], uid, text.strip(), now(), parent))
+            return present(item, True)
+    raise Error(404, "Действие недоступно")
+
+
 class App:
     def __init__(self, path, demo, telegram_token=''):
         self.path = path
@@ -426,9 +633,17 @@ class App:
         self.telegram_token = telegram_token
         with self.db() as db:
             init_db(db, demo)
+            if demo:
+                seed_demo_schedule(db)
+                seed_demo_afisha(db)
+                retire_demo_lecture(db)
+                seed_afisha_examples(db)
+            if demo and not records(db, "lab_articles"):
+                seed_articles(db)
             if telegram_token:
                 db.execute("CREATE TABLE IF NOT EXISTS telegram_proofs(proof TEXT PRIMARY KEY, expires INTEGER NOT NULL)")
             import_public_catalog(db, add, records, update, demo)
+            import_club_covers(db, published(db, "clubs"), update)
 
     @contextmanager
     def db(self):
@@ -483,6 +698,8 @@ class App:
             return row_user(db, uid)
         if not user["consent"]:
             raise Error(403, "Для продолжения подтвердите согласие в профиле")
+        if bits[:2] == ["community", "articles"]:
+            return article_request(db, user, method, bits[2:], query, body, content_type, raw)
         if key == "community/posts" and method == "GET":
             posts = records(db, "community_posts")
             if self.demo:
@@ -911,10 +1128,17 @@ class Handler(BaseHTTPRequestHandler):
             assets = {"/": ("index.html", "text/html"), "/local": ("index.html", "text/html"),
                       "/app.js": ("app.js", "text/javascript"), "/app.css": ("app.css", "text/css"),
                       "/recommendations-ui.js": ("recommendations-ui.js", "text/javascript"),
+                      "/community/app/assets/opportunities.js": ("original/assets/opportunities.js", "text/javascript"),
+                      "/community/app/assets/opportunities.css": ("original/assets/opportunities.css", "text/css"),
                       "/archive-courses.js": ("archive-courses.js", "text/javascript"),
                       "/archive-courses.css": ("archive-courses.css", "text/css"),
                       "/recommendations.css": ("recommendations.css", "text/css"),
                       "/community-ui.js": ("community-ui.js", "text/javascript"),
+                      "/schedule.css": ("schedule.css", "text/css"),
+                      "/schedule.js": ("schedule.js", "text/javascript"),
+                      "/afisha-reference.webp": ("afisha-reference.webp", "image/webp"),
+                      "/ai-agents.webp": ("ai-agents.webp", "image/webp"),
+                      "/schedule-reference.webp": ("schedule-reference.webp", "image/webp"),
                       "/community.css": ("community.css", "text/css")}
             original = ROOT / "web" / "original"
             target = None
@@ -941,14 +1165,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get("Content-Length", 0))
-            is_news_upload = self.command == "POST" and url.path == API + "/community/posts"
+            is_news_upload = self.command == "POST" and (
+                url.path == API + "/community/posts" or
+                re.fullmatch(API + r"/community/articles(?:/[0-9]+)?", url.path)
+            )
             limit = MAX_PHOTOS * PHOTO_LIMIT + 96 * 1024 if is_news_upload else LIMIT
             if size < 0 or size > limit:
                 raise Error(413, "Превышен допустимый размер загрузки" if is_news_upload else "Файл превышает 20 МиБ")
             raw = self.rfile.read(size) if size else b""
             content_type = self.headers.get("Content-Type", "")
             is_json = content_type.partition(";")[0] == "application/json"
-            if (not is_json and len(raw) > 96 * 1024 and url.path != API + "/community/posts"
+            if (not is_json and len(raw) > 96 * 1024 and not is_news_upload
                     and not re.fullmatch(r"/community/api/v1/credit/records/\d+/files", url.path)):
                 raise Error(413, "Слишком большой запрос")
             if is_json and len(raw) > 96 * 1024:
@@ -982,9 +1209,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--port", type=int, default=8777)
     parser.add_argument("--db", type=Path)
     parser.add_argument("--telegram", action="store_true", help="Enable Telegram Mini App sign-in")
+    parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "localhost"}:
         parser.error("Демо допускается только на loopback")
@@ -995,6 +1223,9 @@ def main():
     app = App(args.db or ROOT / default_db, not args.telegram, token)
     with ThreadingHTTPServer((args.host, args.port), partial(Handler, app=app)) as server:
         print(f"ITAM: http://{args.host}:{server.server_port}/", flush=True)
+        if args.open:
+            import webbrowser
+            webbrowser.open(f"http://{args.host}:{server.server_port}/")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -68,6 +68,13 @@ def init_community(db):
             user_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, created_at TEXT NOT NULL
         )
     """)
+    if not any(row[1] == "parent_id" for row in db.execute("PRAGMA table_info(community_comments)")):
+        db.execute("ALTER TABLE community_comments ADD COLUMN parent_id INTEGER REFERENCES community_comments(id)")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS community_comment_likes(
+            comment_id INTEGER NOT NULL REFERENCES community_comments(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY(comment_id, user_id))
+    """)
     db.execute("CREATE INDEX IF NOT EXISTS community_comments_post ON community_comments(post_id, id)")
 
 
@@ -106,8 +113,10 @@ def public_post(db, post, user_id, detail=False):
 def post_detail(db, post, user_id, row_user):
     detail = public_post(db, post, user_id, detail=True)
     comments = db.execute(
-        "SELECT id, user_id, body, created_at FROM community_comments WHERE post_id=? ORDER BY id",
-        (str(post["id"]),),
+        """SELECT c.*, count(l.user_id) AS likes, max(l.user_id=?) AS liked
+           FROM community_comments c LEFT JOIN community_comment_likes l ON l.comment_id=c.id
+           WHERE c.post_id=? GROUP BY c.id ORDER BY c.id""",
+        (user_id, str(post["id"])),
     )
     authors = {}
     detail["comments"] = []
@@ -117,14 +126,15 @@ def post_detail(db, post, user_id, row_user):
             authors[uid] = public_author(row_user(db, uid))
         detail["comments"].append({
             "id": comment["id"], "body": comment["body"], "created_at": comment["created_at"],
-            "author": authors[uid],
+            "author": authors[uid], "parent_id": comment["parent_id"],
+            "likes": comment["likes"], "liked": bool(comment["liked"]),
         })
     return detail
 
 
-def parse_submission(content_type, raw, error):
+def parse_submission(content_type, raw, error, article=False):
     if not raw:
-        raise error(400, "Напишите пост или прикрепите фото")
+        raise error(400, "Добавьте описание и фотографии")
     try:
         if "\r" in content_type or "\n" in content_type or not content_type.lower().startswith("multipart/form-data;"):
             raise ValueError()
@@ -140,20 +150,24 @@ def parse_submission(content_type, raw, error):
             value = part.get_payload(decode=True) or b""
             if name == "photo" and (value or part.get_filename()):
                 photos.append(value)
-            elif name in {"competition", "team", "result", "description"}:
-                if name in fields or len(value) > 16000:
+            elif name in ({"team", "description", "topics", "action", "source_url"} if article else {"competition", "team", "result", "description"}):
+                if name in fields or len(value) > (80000 if article else 16000):
                     raise ValueError()
                 fields[name] = value.decode("utf-8").replace("\r\n", "\n").strip()
     except (ValueError, UnicodeError, TypeError):
         raise error(400, "Не удалось прочитать публикацию")
     limits = {"competition": 160, "team": 160, "result": 160, "description": 1600}
-    if not any(fields.get(key) for key in ("team", "description")) and not photos:
+    if article:
+        limits = {"team": 160, "description": 20000, "topics": 200, "source_url": 500}
+        if not fields.get("team") or not fields.get("description"):
+            raise error(400, "Заполните заголовок и текст статьи")
+    elif not any(fields.get(key) for key in ("team", "description")) and not photos:
         raise error(400, "Напишите пост или прикрепите фото")
     if any(len(fields.get(key, "")) > limit for key, limit in limits.items()):
         raise error(400, "Сократите текст публикации")
-    if len(photos) > MAX_PHOTOS:
-        raise error(400, "Можно прикрепить до девяти фотографий")
-    if any(len(image) > PHOTO_LIMIT for image in photos):
+    if len(photos) > (10 if article else MAX_PHOTOS):
+        raise error(400, "Слишком много фотографий")
+    if not article and any(len(image) > PHOTO_LIMIT for image in photos):
         raise error(413, "Каждое фото должно быть до 6 МиБ")
     images = [(image, image_type(image)) for image in photos]
     if any(not mime for _, mime in images):
@@ -173,11 +187,16 @@ def image_type(image):
 
 def create_post(db, add, user, content_type, raw, error):
     fields, images = parse_submission(content_type, raw, error)
+    photos = save_photos(db, images)
+    return add(db, "community_posts", user["id"], {
+        **fields, "photos": photos, "author": public_author(user),
+    })
+
+
+def save_photos(db, images):
     photos = []
     for index, (image, mime) in enumerate(images, start=1):
         photo_id = secrets.token_urlsafe(24)
         db.execute("INSERT INTO community_photos VALUES(?,?,?)", (photo_id, mime, image))
         photos.append({"url": "/community/photos/" + photo_id, "alt": f"Фото публикации {index}"})
-    return add(db, "community_posts", user["id"], {
-        **fields, "photos": photos, "author": public_author(user),
-    })
+    return photos

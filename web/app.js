@@ -8,7 +8,7 @@ const nav = {today:["◫","Главное"],events:["◷","Афиша"],opportun
 const badges = {published:"Опубликовано",draft:"Черновик",archived:"Архив",pending:"Ожидает",approved:"Одобрено",review:"На рассмотрении",
   revision:"Требует правок",rejected:"Отклонено",sending:"Отправляется",completed:"Завершено",completed_with_errors:"Есть ошибки",withdrawn:"Отозвано",finalized:"Завершено",resolved:"Решено",queued:"В очереди",cancelled:"Отменено"};
 const fields = {title:"Название",date:"Дата и время (ISO 8601)",venue:"Место",category:"Категория",description:"Описание",status:"Статус",url:"Ссылка"};
-const state = {config:null,user:null,token:sessionStorage.getItem("itam.session") || "",op:"витрина",admin:"events",filters:{},version:0};
+const state = {config:null,user:null,token:sessionStorage.getItem("itam.session") || "",op:"clubs",admin:"events",filters:{},version:0};
 const esc = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const tag = (text,sub=false) => text ? `<span class="tag${sub?" subtle":""}">${esc(text)}</span>` : "";
 const chips = values => `<div class="tags">${(values||[]).map(x=>tag(x)).join("")}</div>`;
@@ -65,6 +65,7 @@ function icon(name, cls="icon"){
   const paths={
     today:'<path d="m3 11 9-8 9 8M5.5 10v10h13V10M10 20v-6h4v6"/>',
     events:'<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M7.5 3v4m9-4v4M3.5 10h17"/>',
+    location:'<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
     opportunities:'<circle cx="12" cy="12" r="8.5"/><path d="m15.3 8.7-1.6 5-5 1.6 1.6-5z"/>',
     profile:'<circle cx="12" cy="8" r="3.2"/><path d="M5 20a7 7 0 0 1 14 0"/>',
     admin:'<path d="M12 3 4 6v5c0 5 3.5 8 8 10 4.5-2 8-5 8-10V6zM9 12l2 2 4-4"/>',
@@ -92,6 +93,18 @@ function chrome() {
   const active=screen();
   $("navigation").innerHTML=state.user ? Object.entries(nav).filter(([id])=>id!=="admin"||state.user.role==="admin")
     .map(([id,[,label]])=>`<a class="navlink" href="#${id}" ${active===id?'aria-current="page"':""}>${icon(id)}<span>${label}</span></a>`).join("") : "";
+  if(active==="opportunities" && state.user?.consent){
+    window.ITAMOpportunities.dock($("navigation"),state.op,key=>{
+      state.op=key;
+      window.scrollTo(0,0);
+      render();
+    });
+    $("navigation").querySelector('[href="#opportunities"]').onclick=()=>{
+      state.op="clubs";
+      window.scrollTo(0,0);
+      render();
+    };
+  }
   $("section-label").textContent=state.user?nav[active][1]:"ITAM.Bot";
   const actions=[];
   if(state.config?.demo&&state.user)actions.push(btn(state.user.role==="admin"?"Студент":"Организатор","switch","", "small"));
@@ -110,9 +123,6 @@ function searchBox(name,placeholder,value=""){
 function list(rows,empty="Пока здесь пусто") {
   return rows.length?`<div class="list">${rows.map(([title,sub,extra])=>`<div class="list-row"><div><strong>${esc(title)}</strong>${sub?`<small>${esc(sub)}</small>`:""}</div><div class="row">${extra||""}</div></div>`).join("")}</div>`:blank(empty);
 }
-function eventCard(e) {
-  return `<article class="card event-card"><div class="event-cover"><small>${esc([e.category,date(e.date)].filter(Boolean).join(" · "))}</small><strong>${esc(e.title)}</strong></div><h3>${esc(e.title)}</h3><div class="muted">${esc([date(e.date),e.venue].filter(Boolean).join(" · "))}</div><p>${esc(e.description)}</p><div class="row">${btn("Открыть","event",e.id,"small")}${btn(e.planned?"В планах ✓":"В планы","plan",e.id,"small",`data-active="${!!e.planned}"`)}</div></article>`;
-}
 function genericCard(item,action,label="Открыть") {
   const actionControl=action==="subscription:series" && item.source_url ? sourceLink(item,"Открыть курс") :
     action ? btn(label,action,item.id,"small") : "";
@@ -126,25 +136,41 @@ function showModal(title,content) {
   dialog.innerHTML=`<div class="section-title"><h2 id="modal-title">${esc(title)}</h2>${btn("Закрыть","close","", "small")}</div><div class="dialog-body">${content}</div><div id="modal-error" role="alert"></div>`;
   if(!dialog.open) dialog.showModal();
 }
+function homeScheduleRow(event) {
+  const cover=event.cover_image_url?`<img src="${esc(event.cover_image_url)}" alt="">`:"";
+  return `<button type="button" class="schedule-row" data-action="event" data-id="${esc(event.id)}">
+    <span class="schedule-thumbnail" aria-hidden="true">${cover}</span>
+    <span class="schedule-info"><strong>${esc(event.title)}</strong>
+      <span class="schedule-meta">
+        <span>${icon("events")}${esc(window.scheduleTime(event.date))}</span>
+        ${event.venue?`<span>${icon("location")}${esc(event.venue)}</span>`:""}
+      </span>
+    </span>
+  </button>`;
+}
 async function today() {
   const [events,cowork,onboarding]=await Promise.all([api("/events"),api("/coworking"),api("/me/onboarding")]);
   const dates=[...events].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   const planned=dates.filter(e=>e.planned);
   const items=planned.length?planned:dates.slice(0,3);
-  const feed=items.length?`<div class="event-grid">${items.map(eventCard).join("")}</div>`:blank("Событий пока нет");
+  const feed=items.length?`<div class="schedule-list">${items.map(homeScheduleRow).join("")}</div>`:blank("Событий пока нет");
   const space=cowork[0];
   return pageIntro("Моё расписание","Ближайшие события","Занятия ваших курсов и мероприятия, на которые вы записались","schedule-title")+
-    sect("Занятия и мероприятия",feed,`<a class="btn link" href="#events">Вся афиша ${icon("chevron")}</a>`)+
+    sect("Занятия и мероприятия",feed)+
     `<div id="community-anchor"></div>`+
     (space?sect("Коворкинг",genericCard(space)):"")+
     (onboarding.tasks.length?sect("Первые шаги",grid(onboarding.tasks.map(e=>genericCard(e)))):"");
 }
 async function events() {
   const [feed,courses]=await Promise.all([api("/events"),api("/series")]);
-  const ordered=[...feed].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
-  return pageIntro("События ITAM","Афиша","Мероприятия и курсы. Добавляйте даты в личный план.")+
-    sect("Мероприятия",ordered.length?`<div class="event-grid">${ordered.map(eventCard).join("")}</div>`:blank("Событий пока нет"))+
-    sect("Курсы",grid(courses.map(e=>genericCard(e,"subscription:series","Записаться на курс"))));
+  const ordered=[...feed].sort((a,b)=>(a.poster_order??Infinity)-(b.poster_order??Infinity)||String(a.date).localeCompare(String(b.date)));
+  const section=document.createElement("section");
+  section.className="afisha-page";
+  window.mountAfisha(section,ordered,e=>eventDetail(e.id));
+  const content=document.createElement("div");
+  content.append(section);
+  content.insertAdjacentHTML("beforeend",sect("Курсы",grid(courses.map(e=>genericCard(e,"subscription:series","Записаться на курс")))));
+  return content;
 }
 function select(label,name,items,value="") {
   return `<label class="field">${esc(label)}<select name="${esc(name)}"><option value="">Любой вариант</option>${items.map(item=>`<option value="${esc(item.key)}" ${item.key===value?"selected":""}>${esc(item.label)}${item.count===undefined?"":` (${item.count})`}</option>`).join("")}</select></label>`;
@@ -164,9 +190,7 @@ async function directory() {
 }
 async function opportunities() {
   let html="";
-  const navigation=`<div class="segment" aria-label="Раздел возможностей">${[["витрина","Витрина","opportunities"],["менторы","Менторы","mentors"]].map(([key,title,glyph])=>`<button class="btn" type="button" data-action="op" data-id="${key}" aria-pressed="${state.op===key}">${icon(glyph)}${title}</button>`).join("")}</div>`;
-  if (state.op==="люди") html=await directory();
-  else if(state.op==="менторы"){
+  if(state.op==="mentors"){
     const mentors=await api("/mentors");
     const q=(state.mentorQuery||"").toLowerCase();
     const results=mentors.filter(m=>[m.title,m.category,m.description].join(" ").toLowerCase().includes(q));
@@ -175,22 +199,24 @@ async function opportunities() {
       `<div class="profile-links">${searchBox("mentor-search","Имя или направление",state.mentorQuery)}</div>`+
       sect("Менторы",grid(results.map(m=>genericCard(m,"mentor","Подробнее")),"Менторы по запросу не найдены"));
   } else {
-    const [articles,clubs,courses]=await Promise.all([api("/knowledge/articles"),api("/clubs"),api("/series")]);
-    const q=(state.catalogQuery||"").toLowerCase();
-    const matches=rows=>rows.filter(r=>[r.title,r.category,r.description].join(" ").toLowerCase().includes(q));
-    const category=state.catalogCategory||"Все";
-    const show=x=>category==="Все"||category===x;
-    const courseMatches=matches(courses);
-    const clubCards=matches(clubs).map(c=>`<article class="card"><div class="club-cover">${esc(c.title)}</div>${tag("Клубы",true)}<h3>${esc(c.title)}</h3><p>${esc(c.description)}</p>${btn("Подробнее","club",c.id,"small")}</article>`);
-    const articleCards=matches(articles).map(a=>genericCard(a,"article","Подробнее"));
-    html=pageIntro("Возможности ITAM","Найдите своё в IT","Клубы, курсы, проекты и люди, с которых можно начать")+
-      searchBox("catalog-search","Клуб, курс или справка",state.catalogQuery)+
-      `<div class="row filter-bar tabs">${["Все","Клубы","Курсы","Возможности"].map(x=>btn(x,"catalog-category",x,"small",`aria-pressed="${x===category}"`)).join("")}</div>`+
-      (show("Курсы")?sect("Регулярные курсы",courseMatches.length?`<div class="course-strip">${courseMatches.map(e=>genericCard(e,"subscription:series","Записаться на курс")).join("")}</div>`:blank("Регулярные курсы по запросу не найдены")):"")+
-      (show("Курсы")?`<div data-archive-query="${esc(state.catalogQuery || "")}"></div>`:"")+
-      (category==="Курсы"?"":sect("Все возможности",grid([...(show("Клубы")?clubCards:[]),...(show("Возможности")?articleCards:[])],"Материалы по запросу не найдены")));
+    if(state.op==="knowledge"){
+      const articles=await api("/knowledge/articles");
+      const q=(state.catalogQuery||"").toLowerCase();
+      const results=articles.filter(r=>[r.title,r.category,r.description].join(" ").toLowerCase().includes(q));
+      return searchBox("catalog-search","Поиск по материалам",state.catalogQuery)+
+        sect("Знания",grid(results.map(a=>genericCard(a,"article","Подробнее")),"Материалы по запросу не найдены"));
+    }
+    const section=state.op;
+    const items=await api(section==="courses"?"/series":"/clubs");
+    const page=document.createElement("section");
+    page.className="op-page";
+    window.ITAMOpportunities.catalog(page,section,items,item=>{
+      const action=section==="courses"?"subscription:series":"club";
+      click({dataset:{action,id:String(item.id),active:String(!!item.subscribed)}}).catch(handleError);
+    });
+    return page;
   }
-  return navigation+html;
+  return html;
 }
 function profileForm(p) {
   return `<form data-form="profile"><div class="grid cols2">${textField("Публичное имя","public_name",p.public_name)}${textField("Учебная группа","educational_group",p.educational_group)}</div>${textField("О себе","bio",p.bio,"textarea")}<div class="grid cols2">${textField("Интересы через запятую","communication_topics",p.communication_topics.join(", "))}${textField("Клубы через запятую","clubs",p.clubs.join(", "))}${textField("Кого ищу через запятую","looking_for",p.looking_for.join(", "))}${textField("С чем помогу через запятую","can_help_with",p.can_help_with.join(", "))}</div><label><input type="checkbox" name="is_alumni" ${p.is_alumni?"checked":""}> Выпускник</label><label><input type="checkbox" name="notifications_enabled" ${p.notifications_enabled?"checked":""}> Получать рассылки ITAM</label>${formButton()}</form>`;
@@ -278,10 +304,11 @@ async function render() {
   try{
     const html=await screens[page]();
     if(v===state.version){
-      view.innerHTML=html;
+      if (html instanceof Node) view.replaceChildren(html);
+      else view.innerHTML=html;
       window.ITAMCourseArchive.mount(view.querySelector("[data-archive-query]"));
       if(page==="today")window.ITAMCommunity.mount(view.querySelector("#community-anchor"),
-        (route,method,body)=>api("/"+route,method,body,body instanceof FormData));
+        (route,method,body)=>api("/"+route,method,body,body instanceof FormData),state.user);
       if(page==="opportunities"&&state.op==="люди"){
         window.ITAMRecommendations.mount(view.querySelector(".picker"),path=>api("/"+path));
       }
@@ -304,7 +331,7 @@ async function editAdmin(group,id) {
 }
 async function eventDetail(id) {
   const e=await api("/events/"+id);
-  showModal(e.title,`${tag(e.category)}<p>${esc([date(e.date),e.venue].filter(Boolean).join(" · "))}</p><p>${esc(e.description)}</p>
+  showModal(e.title,`${tag(e.category)}<p>${esc([date(e.date),e.venue].filter(Boolean).join(" · "))}</p><p>${esc(e.description)}</p>${e.activity_origin==="external"?sourceLink(e,"Сайт организатора"):""}
     <div class="row">${btn("Скачать в календарь","calendar",e.id,"small")}${btn(e.planned?"Убрать из планов":"Добавить в планы","plan",e.id,"small",`data-active="${!!e.planned}"`)}</div><hr class="divider">
     <form data-form="apply" data-id="${e.id}">${textField("Комментарий к заявке","note","","textarea")}${textField("Название команды, если идёте командой","name")}${formButton("Подать заявку")}</form>`);
 }
@@ -543,7 +570,7 @@ document.addEventListener("submit",async ev=>{
   catch(e){handleError(e);}
   finally{if(button)button.disabled=false;}
 });
-window.addEventListener("hashchange",()=>{notify();render();});
+window.addEventListener("hashchange",()=>{state.op="clubs";notify();render();});
 imageBrand();
 async function openTelegramSession(){
   if(!window.Telegram?.WebApp){

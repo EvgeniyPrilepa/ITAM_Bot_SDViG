@@ -51,12 +51,12 @@
   }
   function event(e) {
     const starts = plannedTime(e);
-    const ends = new Date(new Date(starts).getTime() + 7200000).toISOString();
+    const ends = e.end_date || new Date(new Date(starts).getTime() + 7200000).toISOString();
     const occurrence = { id: e.id, starts_at: starts, ends_at: ends, place_name: e.venue || '', status: 'scheduled',
       planned: !!e.planned, attended: !!e.next_occurrence?.attended, ...(e.next_occurrence || {}) };
     return { ...e, community_id: 1, slug: slug(e), event_type: 'event', terms: '', participation_policy: e.participation_policy || 'open',
       campaign_id: null, series_id: e.series_id ?? null, series_type: e.series_type ?? null, attribution,
-      description: e.description || '', summary: e.description || '', body: e.description || '', cover_image_url: null, image_url: null,
+      description: e.description || '', summary: e.description || '', body: e.description || '', cover_image_url: e.cover_image_url || null, image_url: null,
       links: [], tags: [], settings: {}, application_form: [], application_fields: [], approved_places: 0,
       remaining_capacity: null, next_occurrence: occurrence, occurrences: [occurrence], upcoming_occurrences: [occurrence] };
   }
@@ -69,7 +69,7 @@
       article_type: club ? 'club' : 'opportunity', section_slug: club ? 'clubs' : 'opportunities',
       entity_type: club ? 'club' : 'article', entity_id: a.id,
       links: a.source_url ? [{label: 'Открыть источник', url: a.source_url}] : [], sections: [], tags: [],
-      cover_image_url: null, attribution };
+      cover_image_url: a.cover_image_url || null, attribution };
   }
   function member(p) {
     return { ...p, photo_url: null, club_positions: [], achievements: [],
@@ -219,7 +219,7 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Не удалось выполнить действие.');
       return result;
-    });
+    }, { role });
   }
   const observer = new MutationObserver(mountExtensions);
   observer.observe(document.getElementById('root'), {

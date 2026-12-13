@@ -1,5 +1,8 @@
 """Published ITAM catalog snapshot collected on 2026-12-11."""
 
+from hashlib import sha256
+from pathlib import Path
+
 ITAM = "https://itatmisis.ru"
 EDUCATION = "https://edu.itatmisis.ru"
 MISIS_CLUBS = "https://misis.ru/students/card_student/communities/itam"
@@ -104,3 +107,22 @@ def import_public_catalog(db, add, records, update, demo):
                 add(db, kind, owner, data)
         for previous in placeholders:
             update(db, kind, previous["id"], {"status": "archived"})
+
+
+def import_club_covers(db, clubs, update):
+    folder = Path(__file__).resolve().parent / "web" / "club-covers"
+    for club in clubs:
+        slug = club.get("slug", "")
+        if club.get("cover_image_url") or not slug.startswith("itam-club-"):
+            continue
+        name = slug.removeprefix("itam-club-")
+        if name not in ("acm", "ai-knowledge", "design", "gamedev", "hakaton", "robotics"):
+            continue
+        picture = folder / (name + ".png")
+        if not picture.is_file():
+            continue
+        content = picture.read_bytes()
+        image_id = sha256(content).hexdigest()[:32]
+        db.execute("INSERT OR IGNORE INTO community_photos VALUES(?,?,?)",
+                   (image_id, "image/png", content))
+        update(db, "clubs", club["id"], {"cover_image_url": "/community/photos/" + image_id})

@@ -14,10 +14,45 @@
     return node;
   }
 
+  function field(label, name, maxLength, multiline = false, required = true) {
+    const wrapper = el('label', label, 'news-feed__field');
+    const control = el(multiline ? 'textarea' : 'input');
+    control.name = name;
+    control.required = required;
+    control.maxLength = maxLength;
+    if (multiline) control.rows = 4;
+    wrapper.append(control);
+    return wrapper;
+  }
+
+  // Keep the ten-image multipart request below the server transport ceiling.
+  async function preparePhoto(file) {
+    const target = 5 * 1024 * 1024;
+    if (file.size <= target && ['image/jpeg','image/png','image/webp'].includes(file.type)) return file;
+    const bitmap = await createImageBitmap(file).catch(() => null);
+    if (!bitmap) throw new Error('Не удалось открыть фото «' + file.name + '». Попробуйте JPEG, PNG или WebP.');
+    const canvas = el('canvas');
+    try {
+      let scale = Math.min(1, 3200 / Math.max(bitmap.width, bitmap.height));
+      while (true) {
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        if (!blob) throw new Error('Не удалось подготовить фото');
+        if (blob.size <= target) return blob;
+        scale *= 0.75;
+      }
+    } finally { bitmap.close(); canvas.width = canvas.height = 0; }
+  }
+
   function photo(url, alt) {
     const frame = el('span', '', 'news-feed__photo');
     const image = el('img');
-    image.alt = alt || 'Фото к новости';
+    image.alt = alt || 'Фото к статье';
     image.loading = 'lazy';
     image.decoding = 'async';
     image.referrerPolicy = 'no-referrer';
@@ -30,41 +65,11 @@
     return frame;
   }
 
-  const albumRows = [[], [1], [2], [1, 2], [2, 2], [2, 3], [3, 3], [2, 2, 3], [2, 3, 3], [3, 3, 3]];
-
-  function album(photos, onOpen) {
-    const gallery = el('span', '', 'news-feed__album');
-    let index = 0;
-    for (const columns of albumRows[photos.length]) {
-      const row = el('span', '', 'news-feed__album-row');
-      row.dataset.columns = columns;
-      for (const entry of photos.slice(index, index + columns)) {
-        const position = index++;
-        const frame = photo(entry.url, entry.alt);
-        if (onOpen) {
-          const tile = button('', 'news-feed__album-tile');
-          tile.setAttribute('aria-label', 'Открыть фото ' + (position + 1));
-          tile.append(frame);
-          tile.addEventListener('click', () => onOpen(photos, position));
-          row.append(tile);
-        } else {
-          row.append(frame);
-        }
-      }
-      gallery.append(row);
-    }
-    return gallery;
-  }
-
-  function excerpt(text) {
-    const paragraphs = text.split(/\r?\n(?:[ \t]*\r?\n)+/);
-    const preview = el('span', paragraphs.slice(0, 3).join('\n\n'), 'news-feed__excerpt');
-    if (paragraphs.length > 3) preview.classList.add('news-feed__excerpt--fade');
-    return preview;
-  }
-
   function meta(post) {
     const line = el('span', '', 'news-feed__meta');
+    if (post.topics) {
+      for (const name of post.topics) line.append(el('span', name, 'lab-topic'));
+    }
     if (post.result) line.append(el('span', post.result, 'news-feed__result'));
     if (post.competition) line.append(el('span', post.competition));
     return line;
@@ -124,102 +129,50 @@
     return node;
   }
 
-  function mount(anchor, api) {
+  function mount(anchor, api, user) {
     if (!anchor || anchor.querySelector(':scope > .news-feed')) return;
     const root = el('section', '', 'news-feed');
     const header = el('div', '', 'news-feed__header');
-    const create = button('Добавить пост', 'news-feed__button news-feed__create');
-    const sorting = el('select', '', 'news-feed__sorting');
-    sorting.setAttribute('aria-label', 'Сортировка постов');
-    for (const [value, label] of [['relevance', 'Популярные'], ['newest', 'Новые']]) {
-      const option = el('option', label);
-      option.value = value;
-      sorting.append(option);
-    }
-    header.append(el('h2', 'Сообщество'), sorting, create);
-    const status = el('p', '', 'news-feed__status');
+    const create = button('Написать статью');
+    header.append(el('h2', 'Сообщество'), create);
+    const sorting = el('div', '', 'lab-controls');
+    sorting.setAttribute('role', 'group');
+    sorting.setAttribute('aria-label', 'Разделы сообщества');
+    const status = el('p', 'Загружаем статьи…', 'news-feed__status');
     status.setAttribute('role', 'status');
     const list = el('div', '', 'news-feed__list');
-    const detail = dialog('Пост');
-    const editor = dialog('Добавить пост');
-    editor.classList.add('news-feed__editor');
-    const viewer = dialog('Фото поста');
-    viewer.classList.add('news-feed__viewer');
-    const viewerBack = button('←');
-    viewerBack.setAttribute('aria-label', 'Назад к посту');
-    const viewerPrevious = button('‹');
-    viewerPrevious.setAttribute('aria-label', 'Предыдущее фото');
-    const viewerNext = button('›');
-    viewerNext.setAttribute('aria-label', 'Следующее фото');
-    const viewerCount = el('span', '', 'news-feed__viewer-count');
-    viewerCount.setAttribute('aria-live', 'polite');
-    const viewerImage = el('div', '', 'news-feed__viewer-image');
-    const viewerNav = el('div', '', 'news-feed__viewer-nav');
-    viewerNav.append(viewerPrevious, viewerCount, viewerNext);
-    viewer.append(viewerBack, viewerImage, viewerNav);
-    root.append(header, status, list, detail, editor, viewer);
+    const detail = dialog('Статья');
+    const editor = dialog('Новая статья');
+    header.insertBefore(sorting, create);
+    root.append(header, status, list, detail, editor);
     anchor.append(root);
 
     const states = new Map();
     const pendingLikes = new Set();
     let feedRequest = 0;
     let detailRequest = 0;
-    let viewerPhotos = [];
-    let viewerIndex = 0;
-    const route = id => 'community/posts/' + encodeURIComponent(id);
-
-    function showPhoto(index) {
-      if (index < 0 || index >= viewerPhotos.length) return;
-      viewerIndex = index;
-      const entry = viewerPhotos[index];
-      viewerImage.replaceChildren(photo(entry.url, entry.alt));
-      viewerCount.textContent = `${index + 1} / ${viewerPhotos.length}`;
-      viewerPrevious.disabled = index === 0;
-      viewerNext.disabled = index === viewerPhotos.length - 1;
-      viewerNav.hidden = viewerPhotos.length === 1;
-    }
-
-    function openPhoto(photos, index) {
-      viewerPhotos = photos;
-      viewer.showModal();
-      showPhoto(index);
-    }
-
-    viewerBack.addEventListener('click', () => viewer.close());
-    viewerPrevious.addEventListener('click', () => showPhoto(viewerIndex - 1));
-    viewerNext.addEventListener('click', () => showPhoto(viewerIndex + 1));
-    viewer.addEventListener('keydown', event => {
-      if (event.key === 'ArrowLeft') showPhoto(viewerIndex - 1);
-      if (event.key === 'ArrowRight') showPhoto(viewerIndex + 1);
-    });
-    let swipeStart;
-    viewerImage.addEventListener('touchstart', event => {
-      swipeStart = event.changedTouches[0].clientX;
-    }, { passive: true });
-    viewerImage.addEventListener('touchend', event => {
-      const distance = event.changedTouches[0].clientX - swipeStart;
-      if (Math.abs(distance) >= 50) showPhoto(viewerIndex + (distance < 0 ? 1 : -1));
-      swipeStart = undefined;
-    }, { passive: true });
+    const route = id => 'community/articles/' + encodeURIComponent(id);
 
     function updateReactions(id) {
       const current = states.get(id);
       for (const bar of root.querySelectorAll('.news-feed__reactions')) {
         if (bar.dataset.post !== String(id)) continue;
         const like = bar.querySelector('[data-like]');
+        const comments = bar.querySelector('[data-comments]');
         like.textContent = (current.liked ? '♥ ' : '♡ ') + current.likes;
         like.setAttribute('aria-pressed', String(current.liked));
         like.setAttribute('aria-label', (current.liked ? 'Убрать лайк' : 'Поставить лайк') + ', ' + current.likes);
         like.disabled = pendingLikes.has(id);
+        if (comments) comments.textContent = 'Комментарии · ' + current.comment_count;
       }
     }
 
     function saveStats(id, stats) {
-      states.set(id, { likes: stats.likes, liked: stats.liked });
+      states.set(id, { likes: stats.likes, liked: stats.liked, comment_count: stats.comment_count });
       updateReactions(id);
     }
 
-    function reactions(id) {
+    function reactions(id, openComments) {
       const bar = el('div', '', 'news-feed__reactions');
       bar.dataset.post = id;
       const like = button('');
@@ -241,6 +194,12 @@
         }
       });
       bar.append(like);
+      if (openComments) {
+        const comments = button('');
+        comments.dataset.comments = '';
+        comments.addEventListener('click', openComments);
+        bar.append(comments);
+      }
       bar.append(error);
       return bar;
     }
@@ -249,183 +208,444 @@
       const item = el('article', '', 'news-feed__card');
       item.dataset.theme = post.author_theme || '';
       const open = button('', 'news-feed__preview');
-      open.setAttribute('aria-label', post.team ? 'Открыть пост «' + post.team + '»' : 'Открыть пост');
-      open.append(authorHeader(post));
-      if (post.photos.length) open.append(album(post.photos));
-      if (post.team) open.append(el('span', post.team, 'news-feed__title'));
-      open.append(meta(post));
-      if (post.description) open.append(excerpt(post.description));
+      open.setAttribute('aria-label', 'Открыть статью «' + post.team + '»');
+      open.append(authorHeader(post), el('span', post.team, 'news-feed__title'), meta(post),
+        el('span', post.description, 'news-feed__excerpt'));
+      if (post.photo_url) open.append(photo(post.photo_url, post.photo_alt));
       open.addEventListener('click', () => openDetail(post));
-      item.append(open, reactions(post.id));
+      item.append(open, reactions(post.id, () => openDetail(post, true)));
       return item;
     }
 
-    function renderDetail(post, back) {
-      detail.setAttribute('aria-label', post.team || 'Пост');
-      detail.replaceChildren(back, authorHeader(post));
-      if (post.photos.length) detail.append(album(post.photos, openPhoto));
-      if (post.team) detail.append(el('h2', post.team));
-      detail.append(meta(post));
-      if (post.description) detail.append(el('p', post.description, 'news-feed__body'));
+    function renderDetail(post, controls) {
+      detail.setAttribute('aria-label', post.team);
+      const heading = el('div', '', 'news-feed__header');
+      heading.classList.add('news-feed__detail-header');
+      heading.append(controls.close, authorButton(post));
+      const gallery = el('div', '', 'news-feed__gallery');
+      for (const entry of post.photos) gallery.append(photo(entry.url, entry.alt));
       const links = el('div', '', 'news-feed__links');
       for (const link of [source(post.source_url, post.source_label || 'Источник'),
         source(post.report_url, 'Подробнее о результате')]) {
         if (link) links.append(link);
       }
-      detail.append(links, reactions(post.id));
-      back.focus({ preventScroll: true });
+      const discussion = el('section', '', 'news-feed__discussion');
+      const comments = el('div', '', 'news-feed__comments');
+      const branches = new Map();
+      for (const comment of post.comments) {
+        const line = el('article', '', 'news-feed__comment');
+        const date = new Date(comment.created_at);
+        const info = el('div', '', 'news-feed__meta');
+        info.append(el('strong', comment.author), el('time', date.toLocaleString('ru-RU', {
+          day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+        })));
+        const parent = branches.get(comment.parent_id);
+        const depth = parent ? parent.depth + 1 : 0;
+        const children = el('div', '', depth < 4 ? 'lab-branch' : 'lab-deep');
+        branches.set(comment.id, {children, depth, author:comment.author});
+        if (parent) info.append(el('span', '↳ ' + parent.author));
+        const actions = el('div', '', 'lab-feedback');
+        const like = button('');
+        const reply = button('Ответить');
+        const error = el('span', '', 'news-feed__status');
+        function refreshLike() {
+          like.textContent = (comment.liked ? '♥ ' : '♡ ') + comment.likes;
+          like.setAttribute('aria-pressed', String(comment.liked));
+          like.setAttribute('aria-label', 'Лайк комментария · ' + comment.likes);
+        }
+        refreshLike();
+        like.onclick = async () => {
+          like.disabled = true;
+          error.textContent = '';
+          try {
+            Object.assign(comment, await api(route(post.id) + '/comments/' + comment.id + '/like',
+              'PUT', {liked: !comment.liked}));
+            refreshLike();
+          } catch (failure) { error.textContent = failure.message; }
+          finally { like.disabled = false; }
+        };
+        reply.onclick = () => controls.replyTo(comment, actions);
+        actions.append(like, reply, error);
+        line.dataset.comment = comment.id;
+        line.append(info, el('p', comment.body), actions, children);
+        (parent ? parent.children : comments).append(line);
+      }
+      if (!post.comments.length) comments.append(el('p', 'Комментариев пока нет.', 'news-feed__status'));
+      discussion.append(el('h3', 'Комментарии'), comments, controls.form);
+      const body = el('p', '', 'news-feed__body');
+      for (const part of post.description.split(/(https?:\/\/[^\s<>"«»]+)/gi)) {
+        if (!/^https?:\/\//i.test(part)) { body.append(part); continue; }
+        const url = part.replace(/[.,!?;:]+$/, '');
+        const link = el('a', url);
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        body.append(link, part.slice(url.length));
+      }
+      detail.replaceChildren(heading, el('h2', post.team), meta(post),
+        body, gallery, links, reactions(post.id), discussion);
+      if (post.status !== 'published') {
+        discussion.remove();
+        detail.querySelector('.news-feed__reactions').remove();
+        detail.append(moderation(post));
+      }
       updateReactions(post.id);
     }
 
-    async function openDetail(post) {
+    async function openDetail(post, focusComments = false) {
       const request = ++detailRequest;
-      const back = button('←', 'news-feed__button news-feed__back');
-      back.setAttribute('aria-label', 'Назад к ленте');
-      back.addEventListener('click', () => detail.close());
-      detail.setAttribute('aria-label', post.team || 'Пост');
-      const loading = el('p', 'Загружаем пост…', 'news-feed__status');
+      const close = button('', 'news-feed__button lab-post-back');
+      close.innerHTML = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>';
+      close.setAttribute('aria-label', 'Назад');
+      close.addEventListener('click', () => detail.close());
+      detail.setAttribute('aria-label', post.team);
+      const loading = el('p', 'Загрузка…', 'news-feed__status');
       loading.setAttribute('role', 'status');
-      detail.replaceChildren(back, loading);
+      detail.replaceChildren(close, loading);
       detail.showModal();
       try {
         const fullPost = await api(route(post.id));
         saveStats(post.id, fullPost);
         if (request !== detailRequest || !detail.open) return;
-        renderDetail(fullPost, back);
-      } catch (failure) {
-        if (request === detailRequest) loading.textContent = failure.message || 'Не удалось открыть пост.';
-      }
-    }
-
-    async function refresh() {
-      const request = ++feedRequest;
-      status.textContent = 'Загружаем посты…';
-      try {
-        const posts = await api('community/posts?sort=' + sorting.value);
-        if (request !== feedRequest || !root.isConnected) return;
-        status.textContent = posts.length ? '' : 'Постов пока нет.';
-        list.replaceChildren(...posts.map(card));
-        for (const post of posts) saveStats(post.id, post);
-      } catch (error) {
-        if (request === feedRequest) status.textContent = error.message || 'Не удалось загрузить посты.';
-      }
-    }
-
-    sorting.addEventListener('change', refresh);
-
-    const form = el('form', '', 'news-feed__form');
-    const draft = el('textarea', '', 'news-feed__draft');
-    draft.setAttribute('aria-label', 'Текст поста');
-    draft.placeholder = 'Напишите пост…';
-    draft.maxLength = 1600;
-    draft.rows = 1;
-    const attach = button('📎', 'news-feed__button news-feed__attach');
-    attach.setAttribute('aria-label', 'Прикрепить фото');
-    const files = el('input');
-    files.type = 'file';
-    files.accept = 'image/jpeg,image/png,image/webp';
-    files.multiple = true;
-    files.hidden = true;
-    const attachments = [];
-    const thumbnails = el('div', '', 'news-feed__attachments');
-    thumbnails.setAttribute('aria-label', 'Прикреплённые фото');
-    const notice = el('p', '', 'news-feed__status');
-    notice.setAttribute('role', 'alert');
-    const send = button('Опубликовать', 'news-feed__button news-feed__primary', 'submit');
-    const cancel = button('Отмена');
-    const editorHeader = el('div', '', 'news-feed__header');
-    editorHeader.append(el('h2', 'Добавить пост'), cancel);
-    const compose = el('div', '', 'news-feed__compose');
-    compose.append(attach, draft, send);
-    form.append(editorHeader, thumbnails, notice, compose, files);
-    editor.append(form);
-
-    function renderAttachments() {
-      thumbnails.replaceChildren();
-      attachments.forEach(({ url }, index) => {
-        const preview = el('div', '', 'news-feed__attachment');
-        const remove = button('×', 'news-feed__button news-feed__remove-photo');
-        remove.setAttribute('aria-label', 'Убрать фото ' + (index + 1));
-        remove.addEventListener('click', () => {
-          URL.revokeObjectURL(url);
-          attachments.splice(index, 1);
-          notice.textContent = '';
-          renderAttachments();
+        const form = el('form', '', 'news-feed__form');
+        const comment = field('Ваш комментарий', 'body', 1000, true);
+        const input = comment.querySelector('textarea');
+        const submit = button('Отправить', 'news-feed__button news-feed__primary', 'submit');
+        const error = el('p', '', 'news-feed__status');
+        error.setAttribute('role', 'alert');
+        const cancel = button('Отменить ответ');
+        cancel.hidden = true;
+        form.append(comment, error, submit, cancel);
+        let parentId = null;
+        function replyTo(target, actions) {
+          if (submit.disabled) return;
+          parentId = target?.id ?? null;
+          cancel.hidden = !target;
+          comment.firstChild.textContent = target ? 'Ответ для ' + target.author : 'Ваш комментарий';
+          if (actions) actions.after(form);
+          else detail.querySelector('.news-feed__discussion').append(form);
+          input.focus();
+        }
+        cancel.onclick = () => replyTo(null);
+        const controls = { close, form, replyTo };
+        renderDetail(fullPost, controls);
+        if (focusComments) input.focus();
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          if (submit.disabled) return;
+          const body = input.value.trim();
+          if (!body) {
+            error.textContent = 'Введите комментарий.';
+            return;
+          }
+          error.textContent = '';
+          submit.disabled = true;
+          try {
+            const updated = await api(route(post.id) + '/comments', 'POST', { body, parent_id: parentId });
+            saveStats(post.id, updated);
+            if (request !== detailRequest || !detail.open) return;
+            input.value = '';
+            parentId = null;
+            cancel.hidden = true;
+            comment.firstChild.textContent = 'Ваш комментарий';
+            renderDetail(updated, controls);
+            const latest = updated.comments.at(-1);
+            detail.querySelector('[data-comment="' + latest.id + '"]')?.scrollIntoView({block:'nearest'});
+          } catch (failure) {
+            error.textContent = failure.message || 'Не удалось отправить комментарий.';
+          } finally {
+            submit.disabled = false;
+          }
         });
-        preview.append(photo(url, 'Фото ' + (index + 1)), remove);
-        thumbnails.append(preview);
+      } catch (failure) {
+        if (request === detailRequest) loading.textContent = failure.message || 'Не удалось открыть статью.';
+      }
+    }
+
+    function authorButton(post) {
+      const byline = authorHeader(post);
+      if (!post.profile) return byline;
+      const link = button('', 'lab-author');
+      link.append(byline);
+      link.onclick = () => {
+        const profile = dialog('Профиль автора');
+        const close = button('←', 'lab-back');
+      close.setAttribute('aria-label', 'Назад');
+        close.onclick = () => profile.close();
+        const data = post.profile;
+        profile.append(el('h2', post.author), el('p', data.educational_group || ''),
+          el('p', data.bio || ''));
+        for (const [label, values] of [['Интересы', data.communication_topics],
+          ['Могу помочь', data.can_help_with], ['Клубы', data.clubs]]) {
+          if (values?.length) profile.append(el('strong', label), el('p', values.join(' · ')));
+        }
+        profile.append(close);
+        root.append(profile);
+        profile.onclose = () => profile.remove();
+        profile.showModal();
+      };
+      return link;
+    }
+
+    function startArticles() {
+      root.classList.add('lab');
+      create.classList.add('news-feed__primary');
+      let tab = 'best';
+      let selectedTopics = new Set();
+      let topics = [];
+      const labels = {draft:'Черновик', review:'На проверке', revision:'Нужны правки', published:'Опубликовано'};
+      const sortBox = el('div', '', 'lab-dropdown');
+      const caption = button('Лучшее за неделю', 'lab-sort news-feed__button');
+      const menu = el('div', '', 'lab-options');
+      const modes = {best:'Лучшие за неделю', new:'Новые', mine:'Мои статьи'};
+      if (user.role === 'admin') modes.review = 'Модерация';
+      function toggleMenu(open) {
+        menu.hidden = !open;
+        caption.setAttribute('aria-expanded', String(open));
+      }
+      for (const [value, label] of Object.entries(modes)) {
+        const option = button(label);
+        option.dataset.mode = value;
+        option.setAttribute('aria-pressed', String(value === tab));
+        option.onclick = () => { caption.focus(); chooseTab(value); };
+        menu.append(option);
+      }
+      toggleMenu(false);
+      caption.onclick = () => toggleMenu(menu.hidden);
+      sortBox.onkeydown = e => {
+        if (e.key === 'Escape') { toggleMenu(false); caption.focus(); }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          toggleMenu(true);
+          const next = e.key === 'ArrowDown' ? e.target.nextElementSibling : e.target.previousElementSibling;
+          (e.target === caption ? menu.querySelector('[aria-pressed=true]') :
+            next || (e.key === 'ArrowDown' ? menu.firstChild : menu.lastChild)).focus();
+        }
+      };
+      sortBox.onfocusout = e => {
+        if (e.relatedTarget && !sortBox.contains(e.relatedTarget)) toggleMenu(false);
+      };
+      const outside = e => { if (!sortBox.contains(e.target)) toggleMenu(false); };
+      caption.addEventListener('click', () => {
+        if (!menu.hidden) document.addEventListener('pointerdown', outside, {once:true});
       });
+      sortBox.append(caption, menu);
+      const filter = button('Все темы');
+      filter.setAttribute('aria-haspopup', 'dialog');
+      filter.disabled = true;
+      sorting.append(sortBox, filter);
+      const picker = dialog('Темы статей');
+      picker.classList.add('lab-picker');
+      root.append(picker);
+
+      function chooseTab(next) {
+        if (next === 'mine' || next === 'review') selectedTopics.clear();
+        tab = next;
+        toggleMenu(false);
+        caption.textContent = next === 'best' ? 'Лучшее за неделю' : modes[next];
+        for (const option of menu.children)
+          option.setAttribute('aria-pressed', String(option.dataset.mode === next));
+        load();
+      }
+
+      filter.onclick = () => pickTopics(selectedTopics, result => {
+        selectedTopics = result.size === topics.length ? new Set() : result;
+        load();
+      });
+
+      function pickTopics(current, commit) {
+        const draft = new Set(current);
+        const top = el('div', '', 'news-feed__header');
+        const cancel = button('×');
+        cancel.setAttribute('aria-label', 'Закрыть');
+        cancel.onclick = () => picker.close();
+        top.append(cancel, el('h2', 'Темы статей'));
+        const choices = el('div', '', 'news-feed__sorting');
+        const refresh = () => {
+          for (const item of choices.children)
+            item.setAttribute('aria-pressed', String(draft.has(item.textContent)));
+        };
+        for (const name of topics) {
+          const item = button(name);
+          item.onclick = () => {
+            if (draft.has(name)) draft.delete(name);
+            else draft.add(name);
+            refresh();
+          };
+          choices.append(item);
+        }
+        refresh();
+        const actions = el('div', '', 'news-feed__actions');
+        const reset = button('Сбросить', 'news-feed__button lab-danger');
+        reset.onclick = () => { draft.clear(); refresh(); };
+        const apply = button('Применить', 'news-feed__button news-feed__primary');
+        apply.onclick = () => {
+          picker.close();
+          commit(draft);
+        };
+        actions.append(reset, apply);
+        picker.replaceChildren(top, el('p', 'Можно выбрать несколько тем', 'lab-hint'), choices, actions);
+        picker.showModal();
+      };
+
+      async function load() {
+        const request = ++feedRequest;
+        filter.textContent = selectedTopics.size ? 'Темы · ' + selectedTopics.size : 'Все темы';
+        filter.title = [...selectedTopics].join(', ');
+        filter.classList.toggle('is-filtered', selectedTopics.size > 0);
+        status.textContent = 'Загружаем статьи…';
+        list.replaceChildren();
+        try {
+          const data = await api('community/articles?' + new URLSearchParams({tab}));
+          if (request !== feedRequest || !root.isConnected) return;
+          topics = data.topics;
+          filter.disabled = false;
+          const posts = selectedTopics.size
+            ? data.posts.filter(post => post.topics.some(name => selectedTopics.has(name)))
+            : data.posts;
+          status.textContent = posts.length ? '' : selectedTopics.size ? 'По выбранным темам статей пока нет'
+            : tab === 'review' ? 'Очередь пуста' : 'Здесь пока нет статей';
+          for (const post of posts) {
+            const item = card(post);
+            const preview = item.querySelector('.news-feed__preview');
+            preview.firstChild.remove();
+            item.prepend(authorButton(post));
+            if (post.status !== 'published') {
+              item.querySelector('.news-feed__reactions').remove();
+              item.append(el('p', labels[post.status], 'lab-state'));
+              if (post.note) item.append(el('p', post.note, 'lab-note'));
+              if (['revision','draft'].includes(post.status)) {
+                const edit = button('Редактировать');
+                edit.onclick = () => compose(post);
+                item.append(edit);
+              }
+            }
+            list.append(item);
+            saveStats(post.id, post);
+          }
+        } catch (error) {
+          if (request === feedRequest) status.textContent = error.message;
+        }
+      }
+
+      function compose(post = {}) {
+        const form = el('form', '', 'news-feed__form');
+        const title = field('Заголовок', 'team', 160);
+        const text = field('Текст статьи', 'description', 20000, true);
+        title.lastChild.value = post.team || '';
+        text.lastChild.value = post.description || '';
+        text.lastChild.rows = 8;
+        const picks = el('div', '', 'lab-chosen');
+        const choose = button('Выбрать темы');
+        const topicHead = el('div', '', 'lab-topic-head');
+        topicHead.append(el('strong','Темы'), choose);
+        let selected = new Set(post.topics || []);
+        function showSelected(result) {
+          selected = result;
+          picks.replaceChildren(...[...selected].map(name => el('span', name, 'lab-topic')));
+        }
+        showSelected(selected);
+        choose.onclick = () => pickTopics(selected, showSelected);
+        const file = el('input');
+        file.type = 'file';
+        file.accept = 'image/*';
+        file.multiple = true;
+        file.hidden = true;
+        const attach = button(matchMedia('(pointer:coarse)').matches ? 'Выбрать фото' : 'Выбрать файлы');
+        attach.onclick = () => file.click();
+        const files = [];
+        const attachments = el('div', '', 'lab-attachments');
+        function drawFiles() {
+          attachments.replaceChildren(...files.map((image, index) => {
+            const remove = button(image.name + ' ×');
+            remove.setAttribute('aria-label', 'Убрать ' + image.name);
+            remove.onclick = () => { files.splice(index, 1); drawFiles(); };
+            return remove;
+          }));
+          attach.disabled = files.length >= 10;
+        }
+        file.onchange = () => {
+          notice.textContent = '';
+          if (files.length + file.files.length > 10) notice.textContent = 'Можно добавить до 10 фото';
+          else files.push(...file.files);
+          file.value = '';
+          drawFiles();
+        };
+        const actions = el('div', '', 'news-feed__actions');
+        const cancel = button('Отмена', 'news-feed__button lab-danger');
+        cancel.onclick = () => editor.close();
+        const draft = button('В черновики','news-feed__button','submit');
+        const submit = button('На проверку','news-feed__button news-feed__primary','submit');
+        actions.append(cancel, draft, submit);
+        const notice = el('p', '', 'news-feed__status');
+        notice.setAttribute('role','alert');
+        form.append(el('h2',post.id ? 'Правка статьи' : 'Новая статья'));
+        if (post.note) form.append(el('p',post.note,'lab-note'));
+        form.append(title, topicHead, picks, text,
+          el('small',post.photo_url ? 'До 10 фото. Новые фото заменят текущие' : 'До 10 фото'),
+          attach, file, attachments, notice, actions);
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (submit.disabled) return;
+          if (!selected.size) {
+            notice.textContent = 'Выберите тему';
+            return;
+          }
+          const data = new FormData(form);
+          data.set('topics', [...selected].join(','));
+          data.set('action', event.submitter === draft ? 'draft' : 'review');
+          submit.disabled = draft.disabled = true;
+          notice.textContent = '';
+          try {
+            for (const image of files.slice()) {
+              notice.textContent = 'Подготовка фотографий…';
+              data.append('photo', await preparePhoto(image));
+            }
+            notice.textContent = 'Сохранение…';
+            await api(post.id ? route(post.id) : 'community/articles','POST',data);
+            editor.close();
+            chooseTab('mine');
+          } catch (error) {
+            notice.textContent = error.message;
+          } finally {
+            submit.disabled = draft.disabled = false;
+          }
+        };
+        editor.setAttribute('aria-label','Редактор статьи');
+        editor.replaceChildren(form);
+        editor.showModal();
+      }
+      create.onclick = () => compose();
+      detail.addEventListener('close', load);
+      load();
     }
 
-    attach.addEventListener('click', () => files.click());
-    files.addEventListener('change', () => {
-      const selected = Array.from(files.files);
-      files.value = '';
-      notice.textContent = '';
-      if (selected.some(file => file.size > 6 * 1024 * 1024)) {
-        notice.textContent = 'Каждое фото должно быть до 6 МиБ.';
-        return;
+    function moderation(post) {
+      const panel = el('section', '', 'news-feed__form');
+      panel.append(el('strong', {draft:'Черновик',review:'На проверке',revision:'Нужны правки'}[post.status]));
+      if (post.note) panel.append(el('p', post.note, 'lab-note'));
+      if (user.role !== 'admin' || post.status !== 'review') return panel;
+      const note = field('Комментарий для доработки','note',1000,true,false);
+      const error = el('span', '', 'news-feed__status');
+      const publish = button('Опубликовать','news-feed__button news-feed__primary');
+      const revise = button('Вернуть на доработку');
+      async function decide(status) {
+        publish.disabled = revise.disabled = true;
+        try {
+          await api(route(post.id) + '/moderate','POST',{status, note:note.lastChild.value});
+          detail.close();
+        } catch (failure) {
+          error.textContent = failure.message;
+          publish.disabled = revise.disabled = false;
+        }
       }
-      if (selected.length + attachments.length > 9) {
-        notice.textContent = 'Можно прикрепить до девяти фотографий.';
-        return;
-      }
-      for (const file of selected) attachments.push({ file, url: URL.createObjectURL(file) });
-      renderAttachments();
-    });
-
-    const viewport = window.visualViewport;
-    function placeEditor() {
-      if (!viewport) return;
-      const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      editor.style.setProperty('--news-editor-bottom', bottom + 'px');
-      editor.style.setProperty('--news-editor-height', viewport.height + 'px');
+      publish.onclick = () => decide('published');
+      revise.onclick = () => decide('revision');
+      panel.append(note,error,publish,revise);
+      return panel;
     }
 
-    create.addEventListener('click', () => {
-      notice.textContent = '';
-      editor.showModal();
-      placeEditor();
-      viewport?.addEventListener('resize', placeEditor);
-      viewport?.addEventListener('scroll', placeEditor);
-      draft.focus();
-    });
-    cancel.addEventListener('click', () => editor.close());
-    editor.addEventListener('cancel', event => {
-      if (send.disabled) event.preventDefault();
-    });
-    editor.addEventListener('close', () => {
-      viewport?.removeEventListener('resize', placeEditor);
-      viewport?.removeEventListener('scroll', placeEditor);
-      for (const { url } of attachments) URL.revokeObjectURL(url);
-      attachments.length = 0;
-      renderAttachments();
-      form.reset();
-    });
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (send.disabled) return;
-      const text = draft.value.trim();
-      if (!text && !attachments.length) {
-        notice.textContent = 'Напишите пост или прикрепите фото.';
-        return;
-      }
-      const body = new FormData();
-      body.append('description', text);
-      for (const { file } of attachments) body.append('photo', file);
-      send.disabled = cancel.disabled = attach.disabled = true;
-      notice.textContent = '';
-      try {
-        await api('community/posts', 'POST', body);
-        editor.close();
-        await refresh();
-      } catch (error) {
-        notice.textContent = error.message || 'Не удалось опубликовать пост.';
-      } finally {
-        send.disabled = cancel.disabled = attach.disabled = false;
-      }
-    });
-    refresh();
+    startArticles();
   }
 
   window.ITAMCommunity = Object.freeze({ mount });
