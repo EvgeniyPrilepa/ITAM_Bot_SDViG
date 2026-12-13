@@ -1241,7 +1241,10 @@ def main():
     parser.add_argument("--db", type=Path)
     parser.add_argument("--telegram", action="store_true", help="Enable Telegram Mini App sign-in")
     parser.add_argument("--open", action="store_true")
+    parser.add_argument("--content-from", type=Path, help="Import published content from a local prototype SQLite file")
     args = parser.parse_args()
+    if args.content_from and not args.telegram:
+        parser.error("--content-from используется с --telegram")
     if args.host not in {"127.0.0.1", "localhost"}:
         parser.error("Демо допускается только на loopback")
     token = os.environ.get("ITAM_BOT_TOKEN", "").strip() if args.telegram else ""
@@ -1249,6 +1252,9 @@ def main():
         parser.error("Для входа через Telegram задайте ITAM_BOT_TOKEN")
     default_db = "itam-telegram.sqlite3" if args.telegram else "itam-demo.sqlite3"
     app = App(args.db or ROOT / default_db, not args.telegram, token)
+    if args.content_from:
+        from transfer_content import copy_published
+        print("Импорт контента " + dump(copy_published(args.content_from, app.path)), flush=True)
     with ThreadingHTTPServer((args.host, args.port), partial(Handler, app=app)) as server:
         print(f"ITAM: http://{args.host}:{server.server_port}/", flush=True)
         if args.open:

@@ -17,6 +17,13 @@
   };
 })();
 
+window.isCourseScheduleItem = event => {
+  const types = [event.event_type, event.series_type, event.category].map(value => String(value || '').toLowerCase().trim());
+  return Boolean(event.course_id) || types.some(type => [
+    'course', 'course_lesson', 'course_session', 'lesson', 'regular_course', 'курс', 'курсы', 'занятие курса',
+  ].includes(type));
+};
+
 const afishaOpenHandlers = new WeakMap();
 
 // Shared by the Telegram and standalone versions of the events tab.
@@ -101,7 +108,7 @@ window.mountAfisha = function (root, events, openEvent) {
     return button;
   }
   const isExternal = event => event.activity_origin === 'external' || event.attribution?.activity_origin === 'external';
-  const ordered = [...events].sort((a,b) => (a.poster_order ?? Infinity) - (b.poster_order ?? Infinity));
+  const ordered = events.filter(event => !window.isCourseScheduleItem(event)).sort((a,b) => (a.poster_order ?? Infinity) - (b.poster_order ?? Infinity));
   const cards = ordered.map(event => card(event,isExternal(event)));
   const empty = node('p','af-empty','Пока нет мероприятий');
   grid.append(...cards,empty);

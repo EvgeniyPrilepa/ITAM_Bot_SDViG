@@ -391,6 +391,7 @@
       root.classList.add('lab');
       create.classList.add('news-feed__primary');
       let tab = 'best';
+      let initialLoad = true;
       let selectedTopics = new Set();
       let topics = [];
       const labels = {draft:'Черновик', review:'На проверке', revision:'Нужны правки', published:'Опубликовано'};
@@ -439,6 +440,7 @@
       root.append(picker);
 
       function chooseTab(next) {
+        initialLoad = false;
         if (next === 'mine' || next === 'review') selectedTopics.clear();
         tab = next;
         toggleMenu(false);
@@ -498,6 +500,12 @@
         try {
           const data = await api('community/articles?' + new URLSearchParams({tab}));
           if (request !== feedRequest || !root.isConnected) return;
+          if (initialLoad && tab === 'best' && !data.posts.length) {
+            const latest = await api('community/articles?tab=new');
+            if (request !== feedRequest || !root.isConnected) return;
+            if (latest.posts.length) return chooseTab('new');
+          }
+          initialLoad = false;
           topics = data.topics;
           filter.disabled = false;
           const posts = selectedTopics.size

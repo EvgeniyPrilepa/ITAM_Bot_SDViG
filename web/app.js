@@ -128,6 +128,34 @@ function genericCard(item,action,label="Открыть") {
     action ? btn(label,action,item.id,"small") : "";
   return `<article class="card">${tag(item.category)}<h3>${esc(item.title)}</h3><div class="muted">${esc([date(item.date),item.venue].filter(Boolean).join(" · "))}</div><p>${esc(item.description)}</p>${actionControl?`<div class="row">${actionControl}</div>`:""}</article>`;
 }
+function catalogImage(url, classes) {
+  return /^\/community\/photos\/[a-zA-Z0-9_-]{32}$/.test(url || "")
+    ? `<img class="${classes}" src="${esc(url)}" alt="" loading="lazy">` : "";
+}
+function catalogCard(item, action) {
+  const mentor = action === "mentor";
+  const image = catalogImage(mentor ? item.photo_url : item.cover_image_url,
+    mentor ? "catalog-avatar" : "catalog-cover");
+  const summary = mentor && item.headline ? item.headline : item.description;
+  return `<article class="card">${image}<h3>${esc(item.title)}</h3><p>${esc(summary)}</p>
+    ${btn("Подробнее", action, item.id, "small")}</article>`;
+}
+function knowledgeBody(body) {
+  const inline = line => line.split(/(!?\[[^\]\n]+\]\([^\s)]+\))/g).map(part => {
+    const match = /^(!?)\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part);
+    if (!match) return esc(part);
+    const [, image, label, url] = match;
+    if (image) return catalogImage(url, "catalog-cover") || esc(label);
+    if (/^\/knowledge\/[a-z0-9-]+$/.test(url)) return btn(label, "article", url.split("/").pop(), "small");
+    return /^https:\/\//.test(url)
+      ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+  }).join("");
+  return String(body || "").split(/\n{2,}/).filter(Boolean).map(block => {
+    const heading = /^(#{1,4}) (.+)$/.exec(block);
+    return heading ? `<h3>${inline(heading[2])}</h3>` :
+      `<p>${block.split("\n").map(inline).join("<br>")}</p>`;
+  }).join("");
+}
 function sourceLink(item,label="Открыть источник") {
   return /^https:\/\//.test(item?.source_url||"") ?
     `<a class="btn small" href="${esc(item.source_url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : "";
@@ -149,28 +177,31 @@ function homeScheduleRow(event) {
   </button>`;
 }
 async function today() {
-  const [events,cowork,onboarding]=await Promise.all([api("/events"),api("/coworking"),api("/me/onboarding")]);
-  const dates=[...events].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
-  const planned=dates.filter(e=>e.planned);
-  const items=planned.length?planned:dates.slice(0,3);
-  const feed=items.length?`<div class="schedule-list">${items.map(homeScheduleRow).join("")}</div>`:blank("Событий пока нет");
-  const space=cowork[0];
-  return pageIntro("Моё расписание","Ближайшие события","Занятия ваших курсов и мероприятия, на которые вы записались","schedule-title")+
-    sect("Занятия и мероприятия",feed)+
-    `<div id="community-anchor"></div>`+
-    (space?sect("Коворкинг",genericCard(space)):"")+
-    (onboarding.tasks.length?sect("Первые шаги",grid(onboarding.tasks.map(e=>genericCard(e)))):"");
+  const events = await api("/events");
+  const now = Date.now();
+  const upcoming = events.flatMap(event => {
+    const occurrence = event.next_occurrence;
+    if (event.status === "cancelled" || occurrence?.status === "cancelled") return [];
+    const start = occurrence?.starts_at || event.date;
+    const timestamp = Date.parse(start);
+    if (!Number.isFinite(timestamp) || Date.parse(occurrence?.ends_at || event.end_date || start) < now) return [];
+    return [{ ...event, date: start, venue: occurrence?.place_name || event.venue, timestamp }];
+  }).sort((a, b) => a.timestamp - b.timestamp);
+  const planned = upcoming.filter(event => event.planned || event.next_occurrence?.planned);
+  const items = (planned.length ? planned : upcoming.filter(event =>
+    event.activity_origin !== "external" && event.attribution?.activity_origin !== "external" &&
+    !window.isCourseScheduleItem(event))).slice(0, 3);
+  const feed = items.length ? `<div class="schedule-list">${items.map(homeScheduleRow).join("")}</div>` : blank("Ближайших событий пока нет");
+  return pageIntro("Моё расписание", "Ближайшие события",
+    planned.length ? "Занятия и мероприятия из ваших планов" : "Ближайшие мероприятия ITAM", "schedule-title") +
+    sect("Занятия и мероприятия", feed) + `<div id="community-anchor"></div>`;
 }
 async function events() {
-  const [feed,courses]=await Promise.all([api("/events"),api("/series")]);
-  const ordered=[...feed].sort((a,b)=>(a.poster_order??Infinity)-(b.poster_order??Infinity)||String(a.date).localeCompare(String(b.date)));
-  const section=document.createElement("section");
-  section.className="afisha-page";
-  window.mountAfisha(section,ordered,e=>eventDetail(e.id));
-  const content=document.createElement("div");
-  content.append(section);
-  content.insertAdjacentHTML("beforeend",sect("Курсы",grid(courses.map(e=>genericCard(e,"subscription:series","Записаться на курс")))));
-  return content;
+  const feed = await api("/events");
+  const section = document.createElement("section");
+  section.className = "afisha-page";
+  window.mountAfisha(section, feed, event => eventDetail(event.id));
+  return section;
 }
 function select(label,name,items,value="") {
   return `<label class="field">${esc(label)}<select name="${esc(name)}"><option value="">Любой вариант</option>${items.map(item=>`<option value="${esc(item.key)}" ${item.key===value?"selected":""}>${esc(item.label)}${item.count===undefined?"":` (${item.count})`}</option>`).join("")}</select></label>`;
@@ -193,18 +224,18 @@ async function opportunities() {
   if(state.op==="mentors"){
     const mentors=await api("/mentors");
     const q=(state.mentorQuery||"").toLowerCase();
-    const results=mentors.filter(m=>[m.title,m.category,m.description].join(" ").toLowerCase().includes(q));
+    const results=mentors.filter(m=>[m.title,m.category,m.headline,m.specialties,m.description].join(" ").toLowerCase().includes(q));
     html=pageIntro("ITAM Alumni","Найдите своего ментора","Выпускники помогают с карьерой, технологиями и выбором профессионального трека")+
       compactButton("mentors","Опишите запрос — мы подберём","Не знаете, кого выбрать?","mentor")+
       `<div class="profile-links">${searchBox("mentor-search","Имя или направление",state.mentorQuery)}</div>`+
-      sect("Менторы",grid(results.map(m=>genericCard(m,"mentor","Подробнее")),"Менторы по запросу не найдены"));
+      sect("Менторы",grid(results.map(m=>catalogCard(m,"mentor")),"Менторы по запросу не найдены"));
   } else {
     if(state.op==="knowledge"){
       const articles=await api("/knowledge/articles");
       const q=(state.catalogQuery||"").toLowerCase();
       const results=articles.filter(r=>[r.title,r.category,r.description].join(" ").toLowerCase().includes(q));
       return searchBox("catalog-search","Поиск по материалам",state.catalogQuery)+
-        sect("Знания",grid(results.map(a=>genericCard(a,"article","Подробнее")),"Материалы по запросу не найдены"));
+        sect("Знания",grid(results.map(a=>catalogCard(a,"article")),"Материалы по запросу не найдены"));
     }
     const section=state.op;
     const isCourses=section==="courses";
@@ -464,8 +495,9 @@ async function click(el) {
     }
     case "article":{
       const a=await api("/knowledge/articles/"+id);
-      await api("/me/onboarding/article-views/"+id,"POST",{});
-      return showModal(a.title,`<p>${esc(a.description)}</p>${sourceLink(a)}`);
+      if (/^\d+$/.test(id)) await api("/me/onboarding/article-views/"+id,"POST",{}).catch(()=>{});
+      return showModal(a.title, catalogImage(a.cover_image_url, "catalog-cover") +
+        knowledgeBody(a.body || a.description) + sourceLink(a));
     }
     case "club":{
       const [clubs,people]=await Promise.all([api("/clubs"),api(`/clubs/${id}/members`)]);
@@ -484,8 +516,11 @@ async function click(el) {
     }
     case "mentor":{
       const p=id?await api("/mentors/"+id):null;
-      if(p?.availability_status==="unverified")return showModal(p.title,`<p>${esc(p.description)}</p><p class="muted">Приём заявок уточняется.</p>${sourceLink(p)}`);
-      return showModal(p?.title || "Помочь выбрать ментора",`<p>${esc(p?.description)}</p><form data-form="mentor" data-id="${esc(id)}">${textField("Цель","goal","","textarea")}${textField("Контекст","context","","textarea")}${textField("Предпочтительный формат","preferred_format")}${formButton("Отправить заявку")}</form>`);
+      const details = p ? catalogImage(p.photo_url, "catalog-avatar") +
+        [p.headline, p.description, p.work_experience, p.help_topics].filter(Boolean).map(line => `<p>${esc(line)}</p>`).join("") : "";
+      if(p?.availability_status==="unverified" || p?.availability_status==="closed")
+        return showModal(p.title, details + sourceLink(p));
+      return showModal(p?.title || "Помочь выбрать ментора",`${details}<form data-form="mentor" data-id="${esc(id)}">${textField("Цель","goal","","textarea")}${textField("Контекст","context","","textarea")}${textField("Предпочтительный формат","preferred_format")}${formButton("Отправить заявку")}</form>`);
     }
     case "visibility":{
       const p=await api("/me/profile/visibility","POST",{public_profile:active!=="true"});

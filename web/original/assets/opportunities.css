@@ -27,7 +27,7 @@ body:has(.op-dock) .partner-footer {padding-bottom:72px}
 .op-intro { margin:0 6px 12px }
 .op-intro h1 { font-size:clamp(20px,6vw,32px); margin:0 0 8px; line-height:1.16; letter-spacing:-.025em; color:#fafafa }
 .op-intro p { margin:0; font-size:clamp(13px,4vw,16px); color:#bfbfc2; line-height:1.26 }
-.op-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.op-grid {display:grid; grid-template-columns:minmax(0,1fr);gap:7px}
 .op-empty {grid-column:1/-1;color:#bbb}
 .op-tile[data-tone=violet]{--tone:#8d82dc}
 .op-tile[data-tone=pink]{--tone:#ca81c6}
