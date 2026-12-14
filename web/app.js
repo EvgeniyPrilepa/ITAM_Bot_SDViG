@@ -265,7 +265,7 @@ async function profile() {
   state.profileCredit=credit;
   state.profileAwards=awards;
   const name=p.public_name||"Участник ITAM";
-  return `<div class="profile-heading"><span class="pill avatar-1 profile-avatar">${esc(name.slice(0,1))}${p.telegram_photo?`<img src="${esc(p.telegram_photo)}" alt="" referrerpolicy="no-referrer">`:""}</span><div><div class="kicker">Профиль участника</div><h1>${esc(name)}</h1>${p.telegram_name&&p.telegram_name!==name?`<small>${esc(p.telegram_name)}</small>`:""}${p.telegram_url?`<small><a href="${esc(p.telegram_url)}">${p.username?`@${esc(p.username)}`:"Профиль в Telegram"}</a></small>`:p.username?`<small>@${esc(p.username)}</small>`:""}${p.telegram_id?`<small>Telegram ID ${esc(p.telegram_id)}</small>`:""}</div></div>
+  return `<div class="profile-heading"><span class="pill avatar-1 profile-avatar">${esc(name.slice(0,1))}${p.telegram_photo?`<img src="${esc(p.telegram_photo)}" alt="" referrerpolicy="no-referrer">`:""}</span><div><div class="kicker">Профиль участника</div><h1>${esc(name)}</h1>${p.telegram_name&&p.telegram_name!==name?`<small>${esc(p.telegram_name)}</small>`:""}${p.telegram_url?`<small><a href="${esc(p.telegram_url)}">${p.username?`@${esc(p.username)}`:"Профиль в Telegram"}</a></small>`:p.username?`<small>@${esc(p.username)}</small>`:""}${p.telegram_id?`<small>Telegram ID ${esc(p.telegram_id)}</small>`:""}</div><button type="button" class="ip-total" id="profile-ip-balance" aria-haspopup="dialog"></button></div><div id="participant-activity"></div>
     <div class="card profile-accent"><h3>${icon("trophy")} Перезачёт предметов</h3><p>Загрузите результат соревнования и подтверждающие материалы.</p><div class="row">${btn("＋ Подать достижение","credit-new","","primary")}${btn("Мои заявки","credit-list")}</div></div>
     <div class="grid cols2 profile-links">${compactButton("events","Посещения мероприятий","Мероприятия, на которых вы отметились","attendance-list","events")}${compactButton("book","Посещения курсов","Курсы и даты посещений","attendance-list","courses")}</div>
     <div class="profile-links"><button class="card compact-card" type="button" data-action="visibility" data-active="${p.public_profile}" role="switch" aria-checked="${p.public_profile}">${icon("profile")}<span><strong>Публичный профиль</strong><small>Показывать профиль в поиске участников и на страницах клубов.</small></span><i class="switch-track ${p.public_profile?"is-on":""}"></i></button></div>
@@ -348,6 +348,7 @@ async function render() {
         history.replaceState(history.state,"","#profile");
         showModal("Мои достижения",list(state.profileAwards.map(e=>[e.title,e.description,tag("Выдано")]),"Достижений пока нет"));
       }
+      if(page==="profile")window.ITAMPoints.mount($("participant-activity"),state.user,{balance:$("profile-ip-balance")});
       window.ITAMCourseArchive.mount(view.querySelector("[data-archive-query]"));
       if(page==="today")window.ITAMCommunity.mount(view.querySelector("#community-anchor"),
         (route,method,body)=>api("/"+route,method,body,body instanceof FormData),state.user);

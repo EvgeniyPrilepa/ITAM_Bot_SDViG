@@ -658,3 +658,155 @@
 
   window.ITAMCommunity = Object.freeze({ mount });
 })();
+
+(() => {
+  const members = [
+    {name:"Евгений", points:700}, {name:"Кирилл", points:500},
+    {name:"Глеб", points:400}, {name:"Рома", points:350},
+    {name:"Антон", points:300}, {name:"Тимофей", points:200}
+  ];
+  const products = [
+    {id:"avatar", icon:"◉", title:"Обводка аватара", price:250},
+    {id:"itam", icon:"✦", title:"Эмодзи ITAM", price:100},
+    {id:"hack", icon:"⚡", title:"Эмодзи Hack Club", price:100},
+    {id:"design", icon:"🎨", title:"Эмодзи Дизайн клуба", price:100},
+    {id:"article", icon:"▣", title:"Обводка статьи", price:300},
+    {id:"shirt", icon:"👕", title:"Футболка ITAM", price:20000}
+  ];
+  const rewards = [
+    ["Мастер-класс",150],["Занятие курса",100],["Хакатон",200],
+    ["Митап клуба",80],["Дататон",120],["Встреча сообщества",50]
+  ];
+  const number = new Intl.NumberFormat("ru");
+  function node(tag, label = "", cls = "") {
+    const element = document.createElement(tag);
+    element.textContent = label;
+    element.className = cls;
+    return element;
+  }
+  const key = user => "itam.points.purchases." + (user?.id ?? user?.telegram_id ?? "guest");
+  function purchases(user) {
+    try {
+      const owned=JSON.parse(localStorage.getItem(key(user)) || "[]");
+      return Array.isArray(owned) ? [...new Set(owned)] : [];
+    } catch { return []; }
+  }
+  function cosmetics(user) {
+    const owned=purchases(user);
+    return {
+      avatar:owned.includes("avatar"),
+      article:owned.includes("article"),
+      emoji:products.find(product => product.id===owned.filter(id=>["itam","hack","design"].includes(id)).at(-1))?.icon || ""
+    };
+  }
+  function mount(anchor, user, {balance, onPurchase} = {}) {
+    if (!anchor) return;
+    const root=node("section","","ip-activity");
+    const heading=node("h2","Активность участника");
+    const leaderboard=node("ol","","ip-leaderboard");
+    const history=node("details","","ip-panel");
+    const entries=node("ul","","ip-history");
+    entries.tabIndex=0;
+    entries.setAttribute("aria-label","История получения баллов");
+    history.append(node("summary","История получения баллов"),entries);
+    const shop=node("section","","ip-shop");
+    const goods=node("div","","ip-goods");
+    const message=node("p","","ip-message");
+    message.setAttribute("role","status");
+    shop.append(node("h3","Магазин"),goods,message);
+    root.append(heading,node("p","Демо-баллы и рейтинг участников","ip-caption"),
+      node("h3","Лидерборд"),leaderboard,shop,history);
+    anchor.replaceChildren(root);
+    if (balance) {
+      const dialog=node("dialog","","ip-info");
+      dialog.setAttribute("aria-labelledby","ip-info-title");
+      const title=node("h2","Что такое ITAM Points?");
+      title.id="ip-info-title";
+      const close=node("button","×","ip-info-close");
+      close.type="button";
+      close.autofocus=true;
+      close.setAttribute("aria-label","Закрыть");
+      close.onclick=()=>dialog.close();
+      const coin=node("img","","ip-info-coin");
+      coin.src="/ip-coin.webp";
+      coin.alt="";
+      dialog.append(
+        close,coin,title,
+        node("p","ITAM Points (IP) — валюта клуба. За неё можно купить оформление профиля и постов в разделе «Сообщество»."),
+        node("p","IP начисляются за посещение занятий и мероприятий, а также за посты, которые попали в топ недели.")
+      );
+      anchor.append(dialog);
+      balance.onclick=()=>dialog.showModal();
+    }
+
+    const names=[user?.profile?.public_name,user?.first_name,user?.name];
+    const current=members.find(member=>names.some(name=>name?.trim().split(/\s+/)[0]===member.name));
+    const total=current?.points ?? 0;
+    const earned=current ? rewards.map(([title,points])=>[title,Math.floor(points*total/700)]) : [];
+    if(earned.length) earned[0][1]+=total-earned.reduce((sum,row)=>sum+row[1],0);
+    for(const [title,points] of earned){
+      const row=node("li","","ip-history-row");
+      row.append(node("strong",title),amount("strong","+"+number.format(points)));
+      entries.append(row);
+    }
+    if(!earned.length)entries.append(node("li","Начислений пока нет","ip-caption"));
+    function render() {
+      const owned=purchases(user);
+      const points=total-products.filter(item=>owned.includes(item.id)).reduce((sum,item)=>sum+item.price,0);
+      if(balance) setAmount(balance,number.format(points));
+      leaderboard.replaceChildren();
+      const rank=[...members].sort((a,b)=>b.points-a.points);
+      for(const [index,entry] of rank.entries()){
+        const row=node("li","","ip-rank");
+        const label=node("strong",entry.name);
+        if(entry.name===current?.name)label.append(node("small","Вы"));
+        row.append(node("span",String(index+1),"ip-place"),label,amount("strong",number.format(entry.points)));
+        leaderboard.append(row);
+      }
+      goods.replaceChildren();
+      for(const item of products){
+        const row=node("div","","ip-product");
+        const purchased=owned.includes(item.id);
+        const bought=item.id==="shirt"?"Заявка создана":"Куплено";
+        const buy=node("button",purchased?bought:"","ip-buy");
+        if(!purchased)setAmount(buy,number.format(item.price));
+        buy.type="button";
+        buy.disabled=purchased||points<item.price;
+        buy.setAttribute("aria-label",item.title+" · "+(purchased?bought:number.format(item.price)+" IP"));
+        buy.onclick=()=>{
+          try {
+            localStorage.setItem(key(user),JSON.stringify([...owned,item.id]));
+            message.textContent=item.id==="shirt"?"Демо-заявка сохранена в этом браузере.":"Покупка сохранена.";
+            render();
+            onPurchase?.();
+          } catch {
+            message.textContent="Не удалось сохранить покупку в браузере.";
+          }
+        };
+        row.append(node("span",item.icon,"ip-product-icon"),node("strong",item.title),buy);
+        goods.append(row);
+      }
+    }
+    render();
+  }
+
+  function setAmount(element, value) {
+    const coin = document.createElement("img");
+    coin.className = "ip-coin";
+    coin.src = "/ip-coin.webp";
+    coin.alt = " IP";
+    coin.width = 18;
+    coin.height = 18;
+    element.classList.add("ip-amount");
+    element.replaceChildren(String(value), coin);
+  }
+
+  function amount(tag, value) {
+    const element = document.createElement(tag);
+    setAmount(element, value);
+    return element;
+  }
+
+
+  window.ITAMPoints=Object.freeze({mount,cosmetics});
+})();

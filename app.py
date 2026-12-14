@@ -1167,6 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
                       "/archive-courses.js": ("archive-courses.js", "text/javascript"),
                       "/archive-courses.css": ("archive-courses.css", "text/css"),
                       "/recommendations.css": ("recommendations.css", "text/css"),
+                      "/ip-coin.webp": ("ip-coin.webp", "image/webp"),
                       "/community-ui.js": ("community-ui.js", "text/javascript"),
                       "/schedule.css": ("schedule.css", "text/css"),
                       "/schedule.js": ("schedule.js", "text/javascript"),
