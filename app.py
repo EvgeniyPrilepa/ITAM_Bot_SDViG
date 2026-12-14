@@ -712,8 +712,14 @@ class App:
             insert_user(db, ident, name or "Участник ITAM", username)
             user = row_user(db, ident)
             profile = user["profile"]
-            profile.update(username=username, telegram_photo=telegram_photo(tg.get("photo_url")))
-            db.execute("UPDATE users SET profile=? WHERE id=?", (dump(profile), ident))
+            telegram_url = (f"https://t.me/{username}" if re.fullmatch(r"[A-Za-z0-9_]{1,32}", username)
+                            else f"tg://user?id={ident}")
+            if name and profile.get("public_name") == (profile.get("telegram_name") or user["name"]):
+                profile["public_name"] = name
+            profile.update(telegram_id=ident, telegram_name=name, username=username,
+                           telegram_photo=telegram_photo(tg.get("photo_url")), telegram_url=telegram_url)
+            db.execute("UPDATE users SET profile=?, name=? WHERE id=?",
+                       (dump(profile), name or user["name"], ident))
             return {"token": session(db, ident), "user": row_user(db, ident)}
         user = self.identity(db, auth)
         uid = user["id"]
